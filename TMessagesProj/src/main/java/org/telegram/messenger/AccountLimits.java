@@ -81,7 +81,7 @@ public final class AccountLimits {
             allowed[signedIn.get(index)] = true;
         }
 
-        // A foreground login can briefly open a new connection. Pausing its screen revokes it.
+        // Keep the login slot connected while the user switches apps to retrieve a code.
         if (loginAccount >= 0) {
             allowed[loginAccount] = true;
         }

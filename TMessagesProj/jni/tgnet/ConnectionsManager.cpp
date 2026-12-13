@@ -3342,12 +3342,12 @@ Datacenter *ConnectionsManager::getDatacenterWithId(uint32_t datacenterId) {
 JSONValue *ConnectionsManager::createInitParams() {
     auto jsonObject = new TL_jsonObject();
 
-    if (!currentRegId.empty()) {
+    // YarikGram uses its MTProto connection for push without a Firebase device token.
+    {
         auto objectValue = new TL_jsonObjectValue();
         jsonObject->value.push_back(std::unique_ptr<TL_jsonObjectValue>(objectValue));
-
         auto jsonString = new TL_jsonString();
-        jsonString->value = currentRegId;
+        jsonString->value = "";
         objectValue->key = "device_token";
         objectValue->value = std::unique_ptr<JSONValue>(jsonString);
     }

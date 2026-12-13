@@ -97,6 +97,9 @@ public class PushListenerController {
     }
 
     public static void processRemoteMessage(@PushType int pushType, String data, long time) {
+        if (isPushTypeDisabled(pushType)) {
+            return;
+        }
         String tag = pushType == PUSH_TYPE_FIREBASE ? "FCM" : (pushType == PUSH_TYPE_HUAWEI ? "HCM" : "UP");
         CountDownLatch countDownLatch = new CountDownLatch(1);
         FileLog.d(tag + " PRE START PROCESSING");
@@ -1822,15 +1825,14 @@ public class PushListenerController {
         }
     }
 
+    public static boolean useBuiltInPush() {
+        return NaConfig.INSTANCE.getPushServiceType().Int() != 2;
+    }
+
     public static IPushListenerServiceProvider getProvider() {
         if (instance != null)
             return instance;
         switch (NaConfig.INSTANCE.getPushServiceType().Int()) {
-            case 1:
-            case 3: {
-                instance = new GooglePushListenerServiceProvider();
-                break;
-            }
             case 2: {
                 instance = new UnifiedPushListenerServiceProvider();
                 break;
@@ -1878,10 +1880,9 @@ public class PushListenerController {
     public static void reconcilePushRegistration() {
         Utilities.stageQueue.postRunnable(() -> {
             int serviceType = NaConfig.INSTANCE.getPushServiceType().Int();
-            boolean googlePush = serviceType == 1 || serviceType == 3;
             boolean unifiedPushAvailable = serviceType == 2 && UnifiedPush.getAckDistributor(ApplicationLoader.applicationContext) != null;
             int expectedPushType = serviceType == 2 ? PUSH_TYPE_WEB : PUSH_TYPE_FIREBASE;
-            if ((!googlePush && !unifiedPushAvailable) || SharedConfig.pushType != expectedPushType) {
+            if (!unifiedPushAvailable || SharedConfig.pushType != expectedPushType) {
                 unregisterCurrentPushInternal();
             }
             if (!unifiedPushAvailable) {
@@ -1920,7 +1921,9 @@ public class PushListenerController {
             userConfig.saveConfig(false);
         }
         SharedConfig.saveConfig();
-        unregisterPush(pushType, token);
+        if (pushType == PUSH_TYPE_WEB || pushType == PUSH_TYPE_SIMPLE) {
+            unregisterPush(pushType, token);
+        }
     }
 
     private static void unregisterPush(@PushType int pushType, String token) {
@@ -1944,12 +1947,12 @@ public class PushListenerController {
         });
     }
 
-    private static boolean isPushTypeDisabled(@PushType int pushType) {
+    static boolean isPushTypeDisabled(@PushType int pushType) {
         int serviceType = NaConfig.INSTANCE.getPushServiceType().Int();
         if (pushType == PUSH_TYPE_WEB || pushType == PUSH_TYPE_SIMPLE) {
             return serviceType != 2;
         }
-        return serviceType != 1 && serviceType != 3;
+        return true;
     }
     // UP end
 }

@@ -27,8 +27,8 @@ public class BuildVars {
     public static String BUILD_VERSION_STRING = BuildConfig.BUILD_VERSION_STRING;
     public static String BUILD_COMMIT_ID = BuildConfig.BUILD_COMMIT_ID;
 
-    public static int APP_ID = 4;
-    public static String APP_HASH = "014b35b6184100b085b0d0572f9b5103";
+    public static int APP_ID;
+    public static String APP_HASH;
     private static final int EXTERA_APP_ID;
     private static final String EXTERA_APP_HASH;
 
@@ -44,10 +44,10 @@ public class BuildVars {
     public static boolean IS_BILLING_UNAVAILABLE = false;
 
     // works only on official app ids, disable on your forks
-    public static boolean SUPPORTS_PASSKEYS = Build.VERSION.SDK_INT >= 34;
+    public static boolean SUPPORTS_PASSKEYS = false;
     // the second main tab: News, or Contacts as before them
 
-    public static boolean SUPPORTS_FPNV = true;
+    public static boolean SUPPORTS_FPNV = false;
 
     static {
         APP_ID = BuildConfig.APP_ID;
@@ -112,6 +112,6 @@ public class BuildVars {
     }
 
     public static String getSmsHash() {
-        return ApplicationLoader.isStandaloneBuild() ? "w0lkcmTZkKh" : (DEBUG_VERSION ? "O2P2z+/jBpJ" : "oLeq9AcOZkT");
+        return "";
     }
 }

@@ -14867,6 +14867,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void registerForPush(@PushListenerController.PushType int pushType, String regid) {
+        if (PushListenerController.isPushTypeDisabled(pushType)) {
+            return;
+        }
         if (TextUtils.isEmpty(regid) || getUserConfig().getClientUserId() == 0) {
             return;
         }

@@ -25,8 +25,8 @@ idea {
 def buildTimestamp = System.getenv('BUILD_TIMESTAMP') ?: '0'
 def commitId = System.getenv('COMMIT_ID')
 def shortCommit = commitId?.take(7) ?: ''
-def verName = "${APP_VERSION_NAME}-yarikgram.2${shortCommit ? "-${shortCommit}" : ''}"
-def verCode = 1262
+def verName = "${APP_VERSION_NAME}-yarikgram.3"
+def verCode = 1263
 
 def officialVer = APP_VERSION_NAME
 def officialCode = APP_VERSION_CODE
@@ -56,6 +56,29 @@ def chaquopyBuildPython = properties?.getProperty('CHAQUOPY_BUILD_PYTHON') ?: Sy
 keystorePwd = keystorePwd ?: System.getenv('KEYSTORE_PASS')
 alias = alias ?: System.getenv('ALIAS_NAME')
 pwd = pwd ?: System.getenv('ALIAS_PASS')
+
+def readTelegramCredential = { name ->
+    properties?.getProperty(name)?.trim() ?: System.getenv(name)?.trim()
+}
+def appId = readTelegramCredential('TELEGRAM_APP_ID')
+def appHash = readTelegramCredential('TELEGRAM_APP_HASH')
+def validAppId = appId && appId.isInteger() && appId ==~ /[1-9][0-9]*/ && appId != '6'
+def validAppHash = appHash && appHash ==~ /[a-fA-F0-9]{32}/
+
+def validateTelegramCredentials = tasks.register('validateTelegramCredentials') {
+    doLast {
+        if (!appId || !appHash) {
+            throw new GradleException('Release requires TELEGRAM_APP_ID and TELEGRAM_APP_HASH in local.properties or the environment.')
+        }
+        if (!validAppId || !validAppHash) {
+            throw new GradleException('Release requires a custom positive TELEGRAM_APP_ID and a 32-character hexadecimal TELEGRAM_APP_HASH.')
+        }
+    }
+}
+
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
+    dependsOn(validateTelegramCredentials)
+}
 
 def nativeTarget = System.getenv('NATIVE_TARGET') ?: ''
 
@@ -153,10 +176,6 @@ android {
             }
         }
 
-        // obtain your own keys at https://core.telegram.org/api/obtaining_api_id
-        def appId = '6'
-        def appHash = 'eb06d4abfb49dc3eeb1aeb98ae0f581e'
-
         // obtain your own key at https://developers.google.com/maps/documentation/android-sdk/get-api-key
         // Android keys are restricted by package name and signing certificate,
         // so a key taken from another build shows an empty map.
@@ -167,8 +186,6 @@ android {
         def glyphKey = 'test'
 
         if (properties != null) {
-            appId = properties.getProperty('TELEGRAM_APP_ID') ?: System.getenv('TELEGRAM_APP_ID') ?: appId
-            appHash = properties.getProperty('TELEGRAM_APP_HASH') ?: System.getenv('TELEGRAM_APP_HASH') ?: appHash
             mapsKey = properties.getProperty('MAPS_API_KEY') ?: System.getenv('MAPS_API_KEY') ?: mapsKey
             glyphKey = properties.getProperty('GLYPH_API_KEY') ?: System.getenv('GLYPH_API_KEY') ?: glyphKey
         } else {
@@ -182,8 +199,8 @@ android {
         buildConfigField 'String', 'BUILD_COMMIT_ID', '"' + shortCommit + '"'
         buildConfigField 'String', 'OFFICIAL_VERSION', '"' + officialVer + '"'
         buildConfigField 'int', 'OFFICIAL_VERSION_CODE', officialCode + ''
-        buildConfigField 'int', 'APP_ID', appId
-        buildConfigField 'String', 'APP_HASH', '"' + appHash + '"'
+        buildConfigField 'int', 'APP_ID', validAppId ? appId : '0'
+        buildConfigField 'String', 'APP_HASH', '"' + (validAppHash ? appHash : '') + '"'
         buildConfigField 'long', 'BUILD_TIMESTAMP', buildTimestamp + 'L'
         buildConfigField 'boolean', 'DEBUG_TOOLS', String.valueOf(project.findProperty('debugTools') == 'true')
         buildConfigField 'boolean', 'DEBUG_PRIVATE_VERSION', 'false'

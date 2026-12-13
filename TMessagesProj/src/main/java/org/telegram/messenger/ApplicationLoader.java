@@ -497,11 +497,11 @@ public class ApplicationLoader extends Application implements CameraXConfig.Prov
         if (!preferences.contains("pushService")) {
             preferences = MessagesController.getGlobalNotificationsSettings();
         }
-        final int pushServiceType = NaConfig.INSTANCE.getPushServiceType().Int();
+        final boolean builtInPush = PushListenerController.useBuiltInPush();
         final boolean remoteFailed = TextUtils.isEmpty(SharedConfig.pushString)
                 && ("__FIREBASE_FAILED__".equals(SharedConfig.pushStringStatus)
                 || UnifiedPushService.UP_FAILED.equals(SharedConfig.pushStringStatus));
-        final boolean remotePush = pushServiceType != 0 && !remoteFailed
+        final boolean remotePush = !builtInPush && !remoteFailed
                 && PushListenerController.getProvider().hasServices();
         boolean enabled;
         if (remotePush) {
@@ -514,7 +514,7 @@ public class ApplicationLoader extends Application implements CameraXConfig.Prov
         } else if (!remoteFailed && PushListenerController.getProvider().hasServices()) {
             enabled = false;
         } else {
-            enabled = MessagesController.getMainSettings(UserConfig.selectedAccount).getBoolean("keepAliveService", pushServiceType == 0);
+            enabled = MessagesController.getMainSettings(UserConfig.selectedAccount).getBoolean("keepAliveService", builtInPush);
             SharedPreferences.Editor editor = preferences.edit();
             editor.putBoolean("pushService", enabled);
             editor.putBoolean("pushConnection", enabled);

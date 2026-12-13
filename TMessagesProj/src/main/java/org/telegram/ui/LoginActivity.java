@@ -999,7 +999,6 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
     @Override
     public void onPause() {
         super.onPause();
-        org.telegram.messenger.AccountLimits.endLogin(currentAccount);
         if (newAccount) {
             ConnectionsManager.getInstance(currentAccount).setAppPaused(true, false);
         }
@@ -3214,10 +3213,10 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             TLRPC.TL_codeSettings settings = new TLRPC.TL_codeSettings();
             settings.allow_flashcall = simcardAvailable && allowCall && allowCancelCall && allowReadCallLog;
             settings.allow_missed_call = simcardAvailable && allowCall;
-            settings.allow_app_hash = settings.allow_firebase = PushListenerController.getProvider().hasServices();
-            if (forceDisableSafetyNet || TextUtils.isEmpty(BuildVars.SAFETYNET_KEY)) {
-                settings.allow_firebase = false;
-            }
+            final String smsHash = BuildVars.getSmsHash();
+            settings.allow_app_hash = !TextUtils.isEmpty(smsHash) && PushListenerController.getProvider().hasServices();
+            settings.allow_firebase = BuildVars.SUPPORTS_FPNV && PushListenerController.getProvider().hasServices()
+                    && !forceDisableSafetyNet && !TextUtils.isEmpty(BuildVars.SAFETYNET_KEY);
 
             ArrayList<TLRPC.TL_auth_authorization> loginTokens = AuthTokensHelper.getSavedLogInTokens();
             if (loginTokens != null) {
@@ -3256,7 +3255,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);
             preferences.edit().remove("sms_hash_code").apply();
             if (settings.allow_app_hash) {
-                preferences.edit().putString("sms_hash", BuildVars.getSmsHash()).apply();
+                preferences.edit().putString("sms_hash", smsHash).apply();
             } else {
                 preferences.edit().remove("sms_hash").apply();
             }
@@ -3572,6 +3571,11 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             if (activityMode != MODE_LOGIN || requestedFpnv || fpnvDestroyed) {
                 return;
             }
+            if (!BuildVars.SUPPORTS_FPNV) {
+                requestedFpnv = true;
+                requestPasskey(false, false);
+                return;
+            }
             final MessagesController messagesController = MessagesController.getInstance(currentAccount);
             if (!messagesController.remoteConfigLoaded) {
                 if (!waitingConfigForFpnv) {
@@ -3583,7 +3587,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             }
 
             requestedFpnv = true;
-            if (!BuildVars.SUPPORTS_FPNV || !messagesController.fpnvAllowed) {
+            if (!messagesController.fpnvAllowed) {
                 requestPasskey(false, false);
                 return;
             }
@@ -3648,6 +3652,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         }
 
         private void requestLoginViaFirebasePhoneNumberVerification() {
+            if (!BuildVars.SUPPORTS_FPNV) {
+                return;
+            }
             final Executor executor = AndroidUtilities::runOnUIThread;
             final CancellationTokenSource cancellationTokenSource = new CancellationTokenSource();
             fpnvCancellationTokenSource = cancellationTokenSource;
@@ -8632,7 +8639,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             lastNameField.setText("");
             requestPhone = params.getString("phoneFormated");
             phoneHash = params.getString("phoneHash");
-            fromFirebasePhoneNumberVerification = params.getBoolean("fromFirebasePhoneNumberVerification");
+            fromFirebasePhoneNumberVerification = BuildVars.SUPPORTS_FPNV && params.getBoolean("fromFirebasePhoneNumberVerification");
             currentParams = params;
         }
 
