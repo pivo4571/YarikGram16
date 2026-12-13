@@ -1161,6 +1161,7 @@ public class ChatActivity extends BaseFragment implements
     private String textToSet;
     private boolean premiumInvoiceBot;
     private boolean showScrollToMessageError;
+    private int deletedReplyLookupGeneration;
     private int startLoadFromMessageId;
     private int startReplyTo;
     private int startLoadFromDate;
@@ -24366,9 +24367,17 @@ public class ChatActivity extends BaseFragment implements
                     highlightPollOptionId = pollOptionId;
                 }
                 if (showScrollToMessageError && messageId != startLoadFromMessageId) {
-                    if (!AyuMessagesController.getInstance().isAyuDeletedMessageId(currentUserId, dialog_id, startLoadFromMessageId)) {
-                            BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(R.string.MessageNotFound), themeDelegate).show();
+                    final int missingMessageId = startLoadFromMessageId;
+                    final long missingDialogId = dialog_id;
+                    getMessagesStorage().getStorageQueue().postRunnable(() -> {
+                        if (!AyuMessagesController.getInstance().isAyuDeletedMessageId(currentUserId, missingDialogId, missingMessageId)) {
+                            AndroidUtilities.runOnUIThread(() -> {
+                                if (!isFinished && !isPaused() && dialog_id == missingDialogId) {
+                                    BulletinFactory.of(this).createErrorBulletin(getString(R.string.MessageNotFound), themeDelegate).show();
+                                }
+                            });
                         }
+                    });
                 }
                 scrollToMessage = obj;
                 if (postponedScroll) {
@@ -34802,7 +34811,7 @@ public class ChatActivity extends BaseFragment implements
                 if (!NekoConfig.sendReadMessagePackets.Bool()
                         && message.messageOwner.from_id != null
                         && message.messageOwner.from_id.user_id != getAccountInstance().getUserConfig().getClientUserId()
-                        && !AyuGhostPreferences.getGhostModeReadExclusion(getDialogId())
+                        && !AyuGhostPreferences.getGhostModeReadExclusion(currentAccount, getDialogId())
                 ) {
                     int idx = options.isEmpty() ? 0 : options.size() - 1;
                     items.add(idx, getString(R.string.GhostReadMessage));
@@ -46140,11 +46149,20 @@ public class ChatActivity extends BaseFragment implements
             if (!canPerformActions() || actionBar.isActionModeShowed() || chatMode == MODE_SCHEDULED) {
                 return false;
             }
-            int originalId = DeletedReplyQuote.findOriginal(currentAccount, messageObject);
-            if (originalId == 0) {
-                return false;
-            }
-            scrollToMessageId(originalId, messageObject.getId(), true, 0, true, 0);
+            final int account = currentAccount;
+            final long sourceDialogId = dialog_id;
+            final int sourceMessageId = messageObject.getId();
+            final int lookupGeneration = ++deletedReplyLookupGeneration;
+            getMessagesStorage().getStorageQueue().postRunnable(() -> {
+                int originalId = DeletedReplyQuote.findOriginal(account, messageObject);
+                if (originalId != 0) {
+                    AndroidUtilities.runOnUIThread(() -> {
+                        if (!isFinished && !isPaused() && dialog_id == sourceDialogId && lookupGeneration == deletedReplyLookupGeneration) {
+                            scrollToMessageId(originalId, sourceMessageId, true, 0, true, 0);
+                        }
+                    });
+                }
+            });
             return true;
         }
 

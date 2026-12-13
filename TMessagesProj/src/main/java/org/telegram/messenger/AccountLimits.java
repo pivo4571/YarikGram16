@@ -25,15 +25,18 @@ public final class AccountLimits {
     }
 
     public static void setSlotLimit(int limit) {
-        preferences().edit().putInt("slots", clamp(limit)).apply();
+        int slotLimit = clamp(limit);
+        int syncLimit = Math.min(getSyncLimit(), slotLimit);
+        preferences().edit().putInt("slots", slotLimit).putInt("sync", syncLimit).apply();
+        refreshNetworkPolicy();
     }
 
     public static int getSyncLimit() {
-        return clamp(preferences().getInt("sync", 1));
+        return Math.min(getSlotLimit(), clamp(preferences().getInt("sync", 1)));
     }
 
     public static void setSyncLimit(int limit) {
-        preferences().edit().putInt("sync", clamp(limit)).apply();
+        preferences().edit().putInt("sync", Math.min(getSlotLimit(), clamp(limit))).apply();
         refreshNetworkPolicy();
     }
 
@@ -87,8 +90,10 @@ public final class AccountLimits {
         ConnectionsManager.applyAccountNetworkPolicy(allowed);
 
         if (previouslyAllowed != null) {
+            MediaController.observeAccount(selected);
             for (int account = 0; account < allowed.length; account++) {
                 if (allowed[account] && !previouslyAllowed[account] && UserConfig.isValidAccount(account)) {
+                    MediaController.observeAccount(account);
                     ConnectionsManager.getInstance(account).resumeNetworkMaybe();
                     PushListenerController.registerAllowedAccount(account);
                 }

@@ -25,6 +25,9 @@ public interface DeletedMessageDao {
     @Query("SELECT * FROM deletedmessage WHERE userId = :userId AND dialogId = :dialogId AND messageId = :messageId")
     DeletedMessageFull getMessage(long userId, long dialogId, int messageId);
 
+    @Query("SELECT EXISTS(SELECT 1 FROM deletedmessage WHERE userId = :userId AND dialogId = :dialogId AND messageId = :messageId)")
+    boolean hasMessage(long userId, long dialogId, int messageId);
+
     @Query("SELECT mediaPath FROM deletedmessage WHERE userId = :userId AND dialogId = :dialogId AND messageId = :messageId LIMIT 1")
     String getMediaPath(long userId, long dialogId, int messageId);
 

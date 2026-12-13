@@ -2,5 +2,7 @@
     <string name="OEGeneralAccountSlots">Слоты для аккаунтов</string>
     <string name="OEGeneralAccountSlotsInfo">Максимальное число сохранённых аккаунтов. При уменьшении лимита текущие сессии сохраняются.</string>
     <string name="OEGeneralSyncedAccounts">Аккаунты с фоновой синхронизацией</string>
-    <string name="OEGeneralSyncedAccountsInfo">Приоритет у выбранного аккаунта, затем у последних добавленных. Остальные аккаунты синхронизируются после переключения на них.</string>
+    <string name="OEGeneralSyncedAccountsInfo">Приоритет у выбранного аккаунта, затем у последних добавленных. Спящие аккаунты не получают push-уведомления до переключения на них.</string>
+    <string name="OEGeneralSyncedAccountsWarning">Более 5 активных аккаунтов увеличивают расход памяти. На устройствах с небольшим объёмом ОЗУ приложение может закрыться.</string>
+    <string name="YarikGramBuilds">Сборки YarikGram</string>
 </resources>

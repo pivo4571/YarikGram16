@@ -942,7 +942,7 @@ public final class OnlineLyrics {
     }
 
     private static String userAgent() {
-        return "exteraless/" + BuildVars.BUILD_VERSION_STRING + " (https://github.com/exteraless/exteraless)";
+        return "YarikGram/" + BuildVars.BUILD_VERSION_STRING + " (https://github.com/pivo4571/YarikGram16)";
     }
 
     private static boolean isTransient(int code) {

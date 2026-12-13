@@ -7,9 +7,14 @@ arm64-v8a APK build in GitHub Actions. The app and modifications are distributed
 under the [GNU GPL](LICENSE).
 
 The **YarikGram APK** workflow uploads `YarikGram.apk` in the **YarikGram**
-artifact. It uses Android debug signing without a release key. Debug keys from
-different GitHub-hosted runners may differ, so an APK from a later run may
-require a fresh installation.
+artifact. Version 2 uses Android package `com.yarikgram.app`. It can install
+alongside exteraless and YarikGram v1. Android keeps each package's sessions
+in its own data directory.
+
+CI signs v2 with a stable development certificate. The fallback keystore in
+`.github/` is public and anyone with it can sign a replacement for the same
+package. Use a private signing key and a new package ID for a separately
+trusted distribution.
 
 ---
 

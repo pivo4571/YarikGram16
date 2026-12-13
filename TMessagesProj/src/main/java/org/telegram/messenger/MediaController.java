@@ -1591,17 +1591,8 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         fileBuffer = ByteBuffer.allocateDirect(1920);
 
         AndroidUtilities.runOnUIThread(() -> {
-            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.fileLoaded);
-                NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.httpFileDidLoad);
-                NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.didReceiveNewMessages);
-                NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.messagesDeleted);
-                NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.removeAllMessagesFromDialog);
-                NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.musicDidLoad);
-                NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.mediaDidLoad);
-                NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.musicListLoaded);
-                NotificationCenter.getGlobalInstance().addObserver(MediaController.this, NotificationCenter.playerDidStartPlaying);
-            }
+            registerAccountObservers(UserConfig.selectedAccount);
+            NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.playerDidStartPlaying);
         });
 
         mediaProjections = new String[]{
@@ -1613,6 +1604,28 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 MediaStore.Images.ImageColumns.WIDTH,
                 MediaStore.Images.ImageColumns.HEIGHT
         };
+    }
+
+    private final boolean[] observedAccounts = new boolean[UserConfig.MAX_ACCOUNT_COUNT];
+
+    static void observeAccount(int account) {
+        AndroidUtilities.runOnUIThread(() -> getInstance().registerAccountObservers(account));
+    }
+
+    private void registerAccountObservers(int account) {
+        if (observedAccounts[account]) {
+            return;
+        }
+        observedAccounts[account] = true;
+        NotificationCenter center = NotificationCenter.getInstance(account);
+        center.addObserver(this, NotificationCenter.fileLoaded);
+        center.addObserver(this, NotificationCenter.httpFileDidLoad);
+        center.addObserver(this, NotificationCenter.didReceiveNewMessages);
+        center.addObserver(this, NotificationCenter.messagesDeleted);
+        center.addObserver(this, NotificationCenter.removeAllMessagesFromDialog);
+        center.addObserver(this, NotificationCenter.musicDidLoad);
+        center.addObserver(this, NotificationCenter.mediaDidLoad);
+        center.addObserver(this, NotificationCenter.musicListLoaded);
     }
 
     @Override

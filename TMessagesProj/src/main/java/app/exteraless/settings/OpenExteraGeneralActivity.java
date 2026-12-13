@@ -94,6 +94,7 @@ public class OpenExteraGeneralActivity extends BaseNekoSettingsActivity {
 
     private int accountSlotsRow;
     private int syncedAccountsRow;
+    private int syncedAccountsInfoRow;
     private int generalHeaderRow;
     private int disableNumberRoundingRow;
     private int formatTimeWithSecondsRow;
@@ -176,6 +177,7 @@ public class OpenExteraGeneralActivity extends BaseNekoSettingsActivity {
         generalHeaderRow = addRow("generalHeader");
         accountSlotsRow = addRow("accountSlots", "OEGeneralAccountSlots");
         syncedAccountsRow = addRow("syncedAccounts", "OEGeneralSyncedAccounts");
+        syncedAccountsInfoRow = addRow();
         disableNumberRoundingRow = addRow("disableNumberRounding");
         formatTimeWithSecondsRow = addRow("formatTimeWithSeconds");
         inAppVibrationRow = addRow("inAppVibration");
@@ -278,7 +280,7 @@ public class OpenExteraGeneralActivity extends BaseNekoSettingsActivity {
 
         android.widget.NumberPicker picker = new android.widget.NumberPicker(context);
         picker.setMinValue(1);
-        picker.setMaxValue(UserConfig.MAX_ACCOUNT_COUNT);
+        picker.setMaxValue(slots ? UserConfig.MAX_ACCOUNT_COUNT : AccountLimits.getSlotLimit());
         picker.setValue(current);
         picker.setWrapSelectorWheel(false);
 
@@ -288,17 +290,32 @@ public class OpenExteraGeneralActivity extends BaseNekoSettingsActivity {
         builder.setView(picker);
         builder.setPositiveButton(getString(R.string.Done), (dialog, which) -> {
             picker.clearFocus();
-            if (slots) {
-                AccountLimits.setSlotLimit(picker.getValue());
+            int limit = picker.getValue();
+            if (!slots && limit > 5 && limit > AccountLimits.getSyncLimit()) {
+                AndroidUtilities.runOnUIThread(() -> showDialog(new AlertDialog.Builder(context, resourcesProvider)
+                        .setTitle(getString(R.string.OEGeneralSyncedAccounts))
+                        .setMessage(getString(R.string.OEGeneralSyncedAccountsWarning))
+                        .setPositiveButton(getString(R.string.Continue), (warning, action) -> applyAccountLimit(false, limit))
+                        .setNegativeButton(getString(R.string.Cancel), null)
+                        .create()));
             } else {
-                AccountLimits.setSyncLimit(picker.getValue());
-            }
-            if (listAdapter != null) {
-                listAdapter.notifyItemChanged(slots ? accountSlotsRow : syncedAccountsRow);
+                applyAccountLimit(slots, limit);
             }
         });
         builder.setNegativeButton(getString(R.string.Cancel), null);
         showDialog(builder.create());
+    }
+
+    private void applyAccountLimit(boolean slots, int limit) {
+        if (slots) {
+            AccountLimits.setSlotLimit(limit);
+        } else {
+            AccountLimits.setSyncLimit(limit);
+        }
+        if (listAdapter != null) {
+            listAdapter.notifyItemChanged(accountSlotsRow);
+            listAdapter.notifyItemChanged(syncedAccountsRow);
+        }
     }
 
     private void setBotPrivacyMode(boolean useSelectedAccount, boolean alwaysAsk) {
@@ -1152,6 +1169,8 @@ public class OpenExteraGeneralActivity extends BaseNekoSettingsActivity {
                         cell.setText(getString(R.string.OEGeneralUseOsmMapInfo));
                     } else if (position == notificationsDividerRow) {
                         cell.setText(getString(R.string.OEGeneralNotificationsInfo));
+                    } else if (position == syncedAccountsInfoRow) {
+                        cell.setText(getString(R.string.OEGeneralSyncedAccountsInfo));
                     } else if (position == generalDividerRow) {
                         cell.setText(LocaleController.formatString(R.string.OEGeneralFilterZalgoInfo,
                                 MessageHelper.zalgoFilter(ZALGO_SAMPLE)));
@@ -1185,7 +1204,7 @@ public class OpenExteraGeneralActivity extends BaseNekoSettingsActivity {
                 return TYPE_HEADER;
             } else if (position == botPrivacyInfoRow || position == mapsDividerRow
                     || position == notificationsDividerRow
-                    || position == generalDividerRow
+                    || position == generalDividerRow || position == syncedAccountsInfoRow
                     || position == speedDividerRow
                     || position == storageDividerRow || position == profileDividerRow
                     || position == archiveDividerRow) {

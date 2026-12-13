@@ -56,7 +56,7 @@ public class AyuGhostUtils {
         if (peer == null) {
             return null;
         }
-        return (long) DialogObject.getEncryptedChatId(peer.chat_id);
+        return DialogObject.makeEncryptedDialogId(peer.chat_id);
     }
 
     public static ConnectionsManager getConnectionsManager() {
@@ -72,6 +72,10 @@ public class AyuGhostUtils {
     }
 
     public static void markReadOnServer(int messageId, TLRPC.InputPeer peer, boolean internal) {
+        markReadOnServer(UserConfig.selectedAccount, messageId, peer, internal);
+    }
+
+    public static void markReadOnServer(int account, int messageId, TLRPC.InputPeer peer, boolean internal) {
         TLObject req;
         if (peer instanceof TLRPC.TL_inputPeerChannel) {
             TLRPC.TL_channels_readHistory request = new TLRPC.TL_channels_readHistory();
@@ -85,26 +89,27 @@ public class AyuGhostUtils {
             req = request;
         }
 
-        AyuState.setAllowReadPacket(true, 1);
-        getConnectionsManager().sendRequest(req, (response, error) -> {
+        ConnectionsManager.getInstance(account).sendRequest(bypass(req), (response, error) -> {
             if (error == null) {
                 if (response instanceof TLRPC.TL_messages_affectedMessages res) {
-                    getMessagesController().processNewDifferenceParams(-1, res.pts, -1, res.pts_count);
+                    MessagesController.getInstance(account).processNewDifferenceParams(-1, res.pts, -1, res.pts_count);
                 }
                 if (internal) FileLog.d("GhostMode: Read-after-send request completed.");
                 // Go offline after sending
                 if (NekoConfig.sendOfflinePacketAfterOnline.Bool() && !internal) {
-                    Utilities.globalQueue.postRunnable(() -> performStatusRequest(true), OFFLINE_DELAY_MS);
+                    Utilities.globalQueue.postRunnable(() -> performStatusRequest(account, true), OFFLINE_DELAY_MS);
                 }
             }
         });
     }
 
     public static void markReadOnServer(MessageObject message, boolean internal) {
+        int account = message.currentAccount;
         int messageId = message.getId();
         long dialogId = message.getDialogId();
-        TLRPC.EncryptedChat encryptedChat = getMessagesController().getEncryptedChat(DialogObject.getEncryptedChatId(dialogId));
-        TLRPC.InputPeer inputPeer = getMessagesController().getInputPeer(message.messageOwner.peer_id);
+        MessagesController controller = MessagesController.getInstance(account);
+        TLRPC.EncryptedChat encryptedChat = controller.getEncryptedChat(DialogObject.getEncryptedChatId(dialogId));
+        TLRPC.InputPeer inputPeer = controller.getInputPeer(message.messageOwner.peer_id);
         boolean readMessageContents = message.isVoice() || message.isRoundVideo();
         TLObject req;
         if (inputPeer instanceof TLRPC.TL_inputPeerChannel) {
@@ -124,7 +129,7 @@ public class AyuGhostUtils {
             request.peer = new TLRPC.TL_inputEncryptedChat();
             request.peer.chat_id = encryptedChat.id;
             request.peer.access_hash = encryptedChat.access_hash;
-            request.max_date = message.messageOwner.date != 0 ? message.messageOwner.date : getConnectionsManager().getCurrentTime();
+            request.max_date = message.messageOwner.date != 0 ? message.messageOwner.date : ConnectionsManager.getInstance(account).getCurrentTime();
             req = request;
         } else if (readMessageContents) {
             TLRPC.TL_messages_readMessageContents request = new TLRPC.TL_messages_readMessageContents();
@@ -137,35 +142,42 @@ public class AyuGhostUtils {
             req = request;
         }
 
-        AyuState.setAllowReadPacket(true, 1);
-        getConnectionsManager().sendRequest(req, (response, error) -> {
+        ConnectionsManager.getInstance(account).sendRequest(bypass(req), (response, error) -> {
             if (error == null) {
                 if (response instanceof TLRPC.TL_messages_affectedMessages res) {
-                    getMessagesController().processNewDifferenceParams(-1, res.pts, -1, res.pts_count);
+                    MessagesController.getInstance(account).processNewDifferenceParams(-1, res.pts, -1, res.pts_count);
                 }
                 if (internal) FileLog.d("GhostMode: Read-after-send request completed.");
                 // Go offline after sending
                 if (NekoConfig.sendOfflinePacketAfterOnline.Bool() && !internal) {
-                    Utilities.globalQueue.postRunnable(() -> performStatusRequest(true), OFFLINE_DELAY_MS);
+                    Utilities.globalQueue.postRunnable(() -> performStatusRequest(account, true), OFFLINE_DELAY_MS);
                 }
             }
         });
     }
 
     public static void performStatusRequest(Boolean offline) {
+        performStatusRequest(UserConfig.selectedAccount, offline);
+    }
+
+    private static void performStatusRequest(int account, Boolean offline) {
         TL_account.updateStatus offlineRequest = new TL_account.updateStatus();
         offlineRequest.offline = offline;
 
-        getConnectionsManager().sendRequest(offlineRequest, (response, error) -> FileLog.d("GhostMode: Status request completed."));
+        ConnectionsManager.getInstance(account).sendRequest(offlineRequest, (response, error) -> FileLog.d("GhostMode: Status request completed."));
     }
 
     public static InterceptResult interceptRequest(TLObject object, RequestDelegate onCompleteOrig) {
+        return interceptRequest(UserConfig.selectedAccount, object, onCompleteOrig);
+    }
+
+    public static InterceptResult interceptRequest(int account, TLObject object, RequestDelegate onCompleteOrig) {
         if (bypassed.remove(object)) {
             return InterceptResult.Proceed(onCompleteOrig);
         }
         Long dialogId = extractDialogId(object);
-        boolean readExcluded = dialogId != null && AyuGhostPreferences.getGhostModeReadExclusion(dialogId);
-        boolean typingExcluded = dialogId != null && AyuGhostPreferences.getGhostModeTypingExclusion(dialogId);
+        boolean readExcluded = dialogId != null && AyuGhostPreferences.getGhostModeReadExclusion(account, dialogId);
+        boolean typingExcluded = dialogId != null && AyuGhostPreferences.getGhostModeTypingExclusion(account, dialogId);
 
         // Block typing if disabled
         if (!NekoConfig.sendUploadProgress.Bool() && (object instanceof TLRPC.TL_messages_setTyping || object instanceof TLRPC.TL_messages_setEncryptedTyping)) {
@@ -200,39 +212,40 @@ public class AyuGhostUtils {
             updateStatus.offline = true;
         }
 
-        refreshGhostScheduleDate(object);
+        refreshGhostScheduleDate(account, object);
 
         // Handle Mark read after sending
-        handleReadAfterSend(object);
+        handleReadAfterSend(account, object);
 
         // Go offline after sending
-        RequestDelegate effectiveOnComplete = handleOfflineAfterSend(object, onCompleteOrig);
+        RequestDelegate effectiveOnComplete = handleOfflineAfterSend(account, object, onCompleteOrig);
 
         return InterceptResult.Proceed(effectiveOnComplete);
     }
 
-    private static void handleReadAfterSend(TLObject object) {
+    private static void handleReadAfterSend(int account, TLObject object) {
         if (NekoConfig.markReadAfterSend.Bool() && !NekoConfig.sendReadMessagePackets.Bool() && isMessageSendRequest(object) && !isGhostScheduledSendRequest(object)) {
             TLRPC.InputPeer peer = extractPeerFromSendObject(object);
 
             if (peer != null) {
                 var dialogId = AyuGhostUtils.getDialogId(peer);
-                if (AyuGhostPreferences.getGhostModeReadExclusion(dialogId)) {
+                if (AyuGhostPreferences.getGhostModeReadExclusion(account, dialogId)) {
                     return;
                 }
-                getMessagesStorage().getStorageQueue().postRunnable(() ->
-                    getMessagesStorage().getDialogMaxMessageId(dialogId, maxId ->
-                        markReadOnServer(maxId, peer, true)
+                MessagesStorage storage = MessagesStorage.getInstance(account);
+                storage.getStorageQueue().postRunnable(() ->
+                    storage.getDialogMaxMessageId(dialogId, maxId ->
+                        markReadOnServer(account, maxId, peer, true)
                     )
                 );
             }
         }
     }
 
-    private static RequestDelegate handleOfflineAfterSend(TLObject object, RequestDelegate onCompleteOrig) {
+    private static RequestDelegate handleOfflineAfterSend(int account, TLObject object, RequestDelegate onCompleteOrig) {
         if (NekoConfig.sendOfflinePacketAfterOnline.Bool() && isOnlineRequest(object)) {
             TLRPC.InputPeer peer = extractPeerFromSendObject(object);
-            if (peer != null && AyuGhostPreferences.getGhostModeTypingExclusion(getDialogId(peer))) {
+            if (peer != null && AyuGhostPreferences.getGhostModeTypingExclusion(account, getDialogId(peer))) {
                 return onCompleteOrig;
             }
             FileLog.d("GhostMode: Wrapping callback for offline-after-send.");
@@ -243,7 +256,7 @@ public class AyuGhostUtils {
                 }
 
                 FileLog.d("GhostMode: Scheduling delayed offline status update.");
-                Utilities.globalQueue.postRunnable(() -> performStatusRequest(true), OFFLINE_DELAY_MS);
+                Utilities.globalQueue.postRunnable(() -> performStatusRequest(account, true), OFFLINE_DELAY_MS);
             };
         }
         return onCompleteOrig;
@@ -371,11 +384,11 @@ public class AyuGhostUtils {
         return NaConfig.INSTANCE.getGhostScheduledSend().Bool() && !NekoConfig.sendOnlinePackets.Bool() && getScheduleDate(object) != 0;
     }
 
-    private static void refreshGhostScheduleDate(TLObject object) {
+    private static void refreshGhostScheduleDate(int account, TLObject object) {
         if (!isGhostScheduledSendRequest(object)) {
             return;
         }
-        int minDate = getConnectionsManager().getCurrentTime() + GHOST_SCHEDULE_DELAY;
+        int minDate = ConnectionsManager.getInstance(account).getCurrentTime() + GHOST_SCHEDULE_DELAY;
         if (getScheduleDate(object) < minDate) {
             FileLog.d("GhostMode: Moving stale schedule date of " + object.getClass().getSimpleName() + " forward.");
             setScheduleDate(object, minDate);

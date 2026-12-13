@@ -432,7 +432,7 @@ public class AyuMessagesController {
         if (userId == 0 || dialogId == 0 || messageId == 0) {
             return false;
         }
-        return AyuMessagesController.getInstance().getMessage(userId, dialogId, messageId) != null;
+        return deletedMessageDao.hasMessage(userId, dialogId, messageId);
     }
 
     public int getDeletedCount(long userId, long dialogId) {

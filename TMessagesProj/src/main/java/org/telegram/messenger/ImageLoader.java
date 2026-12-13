@@ -2270,143 +2270,6 @@ public class ImageLoader {
         AndroidUtilities.createEmptyFile(new File(cachePath, ".nomedia"));
         mediaDirs.put(FileLoader.MEDIA_DIR_CACHE, cachePath);
 
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            final int currentAccount = a;
-            FileLoader.getInstance(a).setDelegate(new FileLoader.FileLoaderDelegate() {
-                @Override
-                public void fileUploadProgressChanged(FileUploadOperation operation, final String location, long uploadedSize, long totalSize, final boolean isEncrypted) {
-                    fileProgresses.put(location, new long[]{uploadedSize, totalSize});
-                    long currentTime = SystemClock.elapsedRealtime();
-                    if (operation.lastProgressUpdateTime == 0 || operation.lastProgressUpdateTime < currentTime - 100 || uploadedSize == totalSize) {
-                        operation.lastProgressUpdateTime = currentTime;
-
-                        AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileUploadProgressChanged, location, uploadedSize, totalSize, isEncrypted));
-                    }
-                }
-
-                @Override
-                public void fileDidUploaded(final String location, final TLRPC.InputFile inputFile, final TLRPC.InputEncryptedFile inputEncryptedFile, final byte[] key, final byte[] iv, final long totalFileSize) {
-                    Utilities.stageQueue.postRunnable(() -> {
-                        AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileUploaded, location, inputFile, inputEncryptedFile, key, iv, totalFileSize));
-                        fileProgresses.remove(location);
-                    });
-                }
-
-                @Override
-                public void fileDidFailedUpload(final String location, final boolean isEncrypted) {
-                    Utilities.stageQueue.postRunnable(() -> {
-                        AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileUploadFailed, location, isEncrypted));
-                        fileProgresses.remove(location);
-                    });
-                }
-
-                @Override
-                public void fileDidLoaded(final String location, final File finalFile, Object parentObject, final int type) {
-                    fileProgresses.remove(location);
-                    AndroidUtilities.runOnUIThread(() -> {
-                        boolean ayuDeleted = false;
-                        if (finalFile != null && (location.endsWith(".mp4") || location.endsWith(".jpg"))) {
-                            FilePathDatabase.FileMeta meta = FileLoader.getFileMetadataFromParent(currentAccount, parentObject);
-                            if (meta != null) {
-                                MessageObject messageObject = null;
-                                if (parentObject instanceof MessageObject) {
-                                    messageObject = (MessageObject) parentObject;
-                                    ayuDeleted = messageObject.isAyuDeleted();
-                                }
-                                long dialogId = meta.dialogId;
-                                int flag;
-                                if (dialogId >= 0) {
-                                    flag = SharedConfig.SAVE_TO_GALLERY_FLAG_PEER;
-                                } else {
-                                    if (ChatObject.isChannelAndNotMegaGroup(MessagesController.getInstance(currentAccount).getChat(-dialogId))) {
-                                        flag = SharedConfig.SAVE_TO_GALLERY_FLAG_CHANNELS;
-                                    } else {
-                                        flag = SharedConfig.SAVE_TO_GALLERY_FLAG_GROUP;
-                                    }
-                                }
-                                if (SaveToGallerySettingsHelper.needSave(flag, meta, messageObject, currentAccount)) {
-                                    AndroidUtilities.addMediaToGallery(finalFile.toString());
-                                }
-                            }
-                        }
-                        NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileLoaded, location, finalFile);
-                        if (NaConfig.INSTANCE.getEnableSaveDeletedMessages().Bool() && ayuDeleted) {
-                            NotificationCenter.getInstance(currentAccount).postNotificationName(AyuConstants.DELETED_MEDIA_LOADED_NOTIFICATION, location, finalFile);
-                        }
-                        ImageLoader.this.fileDidLoaded(location, finalFile, type);
-                    });
-                }
-
-                @Override
-                public void fileDidFailedLoad(final String location, final int canceled) {
-                    fileProgresses.remove(location);
-                    AndroidUtilities.runOnUIThread(() -> {
-                        ImageLoader.this.fileDidFailedLoad(location, canceled);
-                        NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileLoadFailed, location, canceled);
-                    });
-                }
-
-                @Override
-                public void fileLoadProgressChanged(FileLoadOperation operation, final String location, long uploadedSize, long totalSize) {
-                    fileProgresses.put(location, new long[]{uploadedSize, totalSize});
-
-                    if (!imageLoadingByUrlPframe.isEmpty() && operation.checkPrefixPreloadFinished()) {
-                        imageLoadQueue.postRunnable(() -> {
-                            CacheImage img = imageLoadingByUrlPframe.remove(location);
-                            if (img == null) {
-                                return;
-                            }
-                            imageLoadingByUrl.remove(location);
-                            ArrayList<CacheOutTask> tasks = new ArrayList<>();
-                            for (int a = 0; a < img.imageReceiverArray.size(); a++) {
-                                String key = img.keys.get(a);
-                                String filter = img.filters.get(a);
-                                int type = img.types.get(a);
-                                ImageReceiver imageReceiver = img.imageReceiverArray.get(a);
-                                int guid = img.imageReceiverGuidsArray.get(a);
-                                CacheImage cacheImage = imageLoadingByKeys.get(key);
-                                if (cacheImage == null) {
-                                    cacheImage = new CacheImage();
-                                    cacheImage.priority = img.priority;
-                                    cacheImage.secureDocument = img.secureDocument;
-                                    cacheImage.currentAccount = img.currentAccount;
-                                    cacheImage.finalFilePath = operation.getCurrentFile();
-                                    cacheImage.parentObject = img.parentObject;
-                                    cacheImage.isPFrame = img.isPFrame;
-                                    cacheImage.key = key;
-                                    cacheImage.imageLocation = img.imageLocation;
-                                    cacheImage.type = type;
-                                    cacheImage.ext = img.ext;
-                                    cacheImage.encryptionKeyPath = img.encryptionKeyPath;
-                                    cacheImage.cacheTask = new CacheOutTask(cacheImage);
-                                    cacheImage.filter = filter;
-                                    cacheImage.imageType = img.imageType;
-                                    cacheImage.cacheType = img.cacheType;
-                                    imageLoadingByKeys.put(key, cacheImage);
-                                    imageLoadingKeys.add(cutFilter(key));
-                                    tasks.add(cacheImage.cacheTask);
-                                }
-                                cacheImage.addImageReceiver(imageReceiver, key, filter, type, guid);
-                            }
-                            for (int a = 0; a < tasks.size(); a++) {
-                                CacheOutTask task = tasks.get(a);
-                                if (task.cacheImage.type == ImageReceiver.TYPE_THUMB) {
-                                    cacheThumbOutQueue.postRunnable(task);
-                                } else {
-                                    cacheOutQueue.postRunnable(task, task.cacheImage.priority);
-                                }
-                            }
-                        });
-                    }
-                    long currentTime = SystemClock.elapsedRealtime();
-                    if (operation.lastProgressUpdateTime == 0 || operation.lastProgressUpdateTime < currentTime - 500 || uploadedSize == 0) {
-                        operation.lastProgressUpdateTime = currentTime;
-
-                        AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileLoadProgressChanged, location, uploadedSize, totalSize));
-                    }
-                }
-            });
-        }
         FileLoader.setMediaDirs(mediaDirs);
 
         BroadcastReceiver receiver = new BroadcastReceiver() {
@@ -2448,834 +2311,1003 @@ public class ImageLoader {
         checkMediaPaths();
     }
 
-    private int sizeOfBitmapDrawable(BitmapDrawable value) {
-        if (value instanceof AnimatedFileDrawable) {
-            return ((AnimatedFileDrawable) value).estimateSizeInCache();
-        } if (value instanceof RLottieDrawable) {
-            return ((RLottieDrawable) value).estimateSizeInCache();
-        }
-        return value.getBitmap().getByteCount();
-    }
+    FileLoader.FileLoaderDelegate createFileLoaderDelegate(int currentAccount) {
+        return new FileLoader.FileLoaderDelegate() {
+            @Override
+            public void fileUploadProgressChanged(FileUploadOperation operation, final String location, long uploadedSize, long totalSize, final boolean isEncrypted) {
+                fileProgresses.put(location, new long[]{uploadedSize, totalSize});
+                long currentTime = SystemClock.elapsedRealtime();
+                if (operation.lastProgressUpdateTime == 0 || operation.lastProgressUpdateTime < currentTime - 100 || uploadedSize == totalSize) {
+                    operation.lastProgressUpdateTime = currentTime;
 
-    public void checkMediaPaths() {
-        checkMediaPaths(null);
-    }
-
-    public void checkMediaPaths(Runnable after) {
-        cacheOutQueue.postRunnable(() -> {
-            final SparseArray<File> paths = createMediaPaths();
-            AndroidUtilities.runOnUIThread(() -> {
-                FileLoader.setMediaDirs(paths);
-                if (after != null) {
-                    after.run();
+                    AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileUploadProgressChanged, location, uploadedSize, totalSize, isEncrypted));
                 }
-            });
-        });
-    }
+            }
 
-    public void addTestWebFile(String url, WebFile webFile) {
-        if (url == null || webFile == null) {
-            return;
-        }
-        testWebFile.put(url, webFile);
-    }
+            @Override
+            public void fileDidUploaded(final String location, final TLRPC.InputFile inputFile, final TLRPC.InputEncryptedFile inputEncryptedFile, final byte[] key, final byte[] iv, final long totalFileSize) {
+                Utilities.stageQueue.postRunnable(() -> {
+                    AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileUploaded, location, inputFile, inputEncryptedFile, key, iv, totalFileSize));
+                    fileProgresses.remove(location);
+                });
+            }
 
-    public void removeTestWebFile(String url) {
-        if (url == null) {
-            return;
-        }
-        testWebFile.remove(url);
-    }
+            @Override
+            public void fileDidFailedUpload(final String location, final boolean isEncrypted) {
+                Utilities.stageQueue.postRunnable(() -> {
+                    AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileUploadFailed, location, isEncrypted));
+                    fileProgresses.remove(location);
+                });
+            }
 
-    @TargetApi(26)
-    private static void moveDirectory(File source, File target) {
-        if (!source.exists() || (!target.exists() && !target.mkdir())) {
-            return;
-        }
-        try (Stream<Path> files = Files.list(source.toPath())) {
-            files.forEach(path -> {
-                File dest = new File(target, path.getFileName().toString());
-                if (Files.isDirectory(path)) {
-                    moveDirectory(path.toFile(), dest);
-                } else {
-                    try {
-                        Files.move(path, dest.toPath());
-                    } catch (Exception e) {
-                        FileLog.e(e);
+            @Override
+            public void fileDidLoaded(final String location, final File finalFile, Object parentObject, final int type) {
+                fileProgresses.remove(location);
+                AndroidUtilities.runOnUIThread(() -> {
+                    boolean ayuDeleted = false;
+                    if (finalFile != null && (location.endsWith(".mp4") || location.endsWith(".jpg"))) {
+                        FilePathDatabase.FileMeta meta = FileLoader.getFileMetadataFromParent(currentAccount, parentObject);
+                        if (meta != null) {
+                            MessageObject messageObject = null;
+                            if (parentObject instanceof MessageObject) {
+                                messageObject = (MessageObject) parentObject;
+                                ayuDeleted = messageObject.isAyuDeleted();
+                            }
+                            long dialogId = meta.dialogId;
+                            int flag;
+                            if (dialogId >= 0) {
+                                flag = SharedConfig.SAVE_TO_GALLERY_FLAG_PEER;
+                            } else {
+                                if (ChatObject.isChannelAndNotMegaGroup(MessagesController.getInstance(currentAccount).getChat(-dialogId))) {
+                                    flag = SharedConfig.SAVE_TO_GALLERY_FLAG_CHANNELS;
+                                } else {
+                                    flag = SharedConfig.SAVE_TO_GALLERY_FLAG_GROUP;
+                                }
+                            }
+                            if (SaveToGallerySettingsHelper.needSave(flag, meta, messageObject, currentAccount)) {
+                                AndroidUtilities.addMediaToGallery(finalFile.toString());
+                            }
+                        }
                     }
-                }
-            });
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-    }
+                    NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileLoaded, location, finalFile);
+                    if (NaConfig.INSTANCE.getEnableSaveDeletedMessages().Bool() && ayuDeleted) {
+                        NotificationCenter.getInstance(currentAccount).postNotificationName(AyuConstants.DELETED_MEDIA_LOADED_NOTIFICATION, location, finalFile);
+                    }
+                    ImageLoader.this.fileDidLoaded(location, finalFile, type);
+                });
+            }
 
-    public SparseArray<File> createMediaPaths() {
-        SparseArray<File> mediaDirs = new SparseArray<>();
-        File cachePath = AndroidUtilities.getCacheDir();
-        if (!cachePath.isDirectory()) {
-            try {
-                cachePath.mkdirs();
+            @Override
+            public void fileDidFailedLoad(final String location, final int canceled) {
+                fileProgresses.remove(location);
+                AndroidUtilities.runOnUIThread(() -> {
+                    ImageLoader.this.fileDidFailedLoad(location, canceled);
+                    NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileLoadFailed, location, canceled);
+                });
+            }
+
+            @Override
+            public void fileLoadProgressChanged(FileLoadOperation operation, final String location, long uploadedSize, long totalSize) {
+                fileProgresses.put(location, new long[]{uploadedSize, totalSize});
+
+                if (!imageLoadingByUrlPframe.isEmpty() && operation.checkPrefixPreloadFinished()) {
+                    imageLoadQueue.postRunnable(() -> {
+                        CacheImage img = imageLoadingByUrlPframe.remove(location);
+                        if (img == null) {
+                            return;
+                        }
+                        imageLoadingByUrl.remove(location);
+                        ArrayList<CacheOutTask> tasks = new ArrayList<>();
+                        for (int a = 0; a < img.imageReceiverArray.size(); a++) {
+                            String key = img.keys.get(a);
+                            String filter = img.filters.get(a);
+                            int type = img.types.get(a);
+                            ImageReceiver imageReceiver = img.imageReceiverArray.get(a);
+                            int guid = img.imageReceiverGuidsArray.get(a);
+                            CacheImage cacheImage = imageLoadingByKeys.get(key);
+                            if (cacheImage == null) {
+                                cacheImage = new CacheImage();
+                                cacheImage.priority = img.priority;
+                                cacheImage.secureDocument = img.secureDocument;
+                                cacheImage.currentAccount = img.currentAccount;
+                                cacheImage.finalFilePath = operation.getCurrentFile();
+                                cacheImage.parentObject = img.parentObject;
+                                cacheImage.isPFrame = img.isPFrame;
+                                cacheImage.key = key;
+                                cacheImage.imageLocation = img.imageLocation;
+                                cacheImage.type = type;
+                                cacheImage.ext = img.ext;
+                                cacheImage.encryptionKeyPath = img.encryptionKeyPath;
+                                cacheImage.cacheTask = new CacheOutTask(cacheImage);
+                                cacheImage.filter = filter;
+                                cacheImage.imageType = img.imageType;
+                                cacheImage.cacheType = img.cacheType;
+                                imageLoadingByKeys.put(key, cacheImage);
+                                imageLoadingKeys.add(cutFilter(key));
+                                tasks.add(cacheImage.cacheTask);
+                            }
+                            cacheImage.addImageReceiver(imageReceiver, key, filter, type, guid);
+                        }
+                        for (int a = 0; a < tasks.size(); a++) {
+                            CacheOutTask task = tasks.get(a);
+                            if (task.cacheImage.type == ImageReceiver.TYPE_THUMB) {
+                                cacheThumbOutQueue.postRunnable(task);
+                            } else {
+                                cacheOutQueue.postRunnable(task, task.cacheImage.priority);
+                            }
+                        }
+                    });
+                }
+                long currentTime = SystemClock.elapsedRealtime();
+                if (operation.lastProgressUpdateTime == 0 || operation.lastProgressUpdateTime < currentTime - 500 || uploadedSize == 0) {
+                    operation.lastProgressUpdateTime = currentTime;
+
+                    AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileLoadProgressChanged, location, uploadedSize, totalSize));
+                }
+            }
+        };
+        }
+
+        private int sizeOfBitmapDrawable(BitmapDrawable value) {
+            if (value instanceof AnimatedFileDrawable) {
+                return ((AnimatedFileDrawable) value).estimateSizeInCache();
+            } if (value instanceof RLottieDrawable) {
+                return ((RLottieDrawable) value).estimateSizeInCache();
+            }
+            return value.getBitmap().getByteCount();
+        }
+
+        public void checkMediaPaths() {
+            checkMediaPaths(null);
+        }
+
+        public void checkMediaPaths(Runnable after) {
+            cacheOutQueue.postRunnable(() -> {
+                final SparseArray<File> paths = createMediaPaths();
+                AndroidUtilities.runOnUIThread(() -> {
+                    FileLoader.setMediaDirs(paths);
+                    if (after != null) {
+                        after.run();
+                    }
+                });
+            });
+        }
+
+        public void addTestWebFile(String url, WebFile webFile) {
+            if (url == null || webFile == null) {
+                return;
+            }
+            testWebFile.put(url, webFile);
+        }
+
+        public void removeTestWebFile(String url) {
+            if (url == null) {
+                return;
+            }
+            testWebFile.remove(url);
+        }
+
+        @TargetApi(26)
+        private static void moveDirectory(File source, File target) {
+            if (!source.exists() || (!target.exists() && !target.mkdir())) {
+                return;
+            }
+            try (Stream<Path> files = Files.list(source.toPath())) {
+                files.forEach(path -> {
+                    File dest = new File(target, path.getFileName().toString());
+                    if (Files.isDirectory(path)) {
+                        moveDirectory(path.toFile(), dest);
+                    } else {
+                        try {
+                            Files.move(path, dest.toPath());
+                        } catch (Exception e) {
+                            FileLog.e(e);
+                        }
+                    }
+                });
             } catch (Exception e) {
                 FileLog.e(e);
             }
         }
-        AndroidUtilities.createEmptyFile(new File(cachePath, ".nomedia"));
 
-        mediaDirs.put(FileLoader.MEDIA_DIR_CACHE, cachePath);
-        if (BuildVars.LOGS_ENABLED) {
-            FileLog.d("cache path = " + cachePath);
-        }
+        public SparseArray<File> createMediaPaths() {
+            SparseArray<File> mediaDirs = new SparseArray<>();
+            File cachePath = AndroidUtilities.getCacheDir();
+            if (!cachePath.isDirectory()) {
+                try {
+                    cachePath.mkdirs();
+                } catch (Exception e) {
+                    FileLog.e(e);
+                }
+            }
+            AndroidUtilities.createEmptyFile(new File(cachePath, ".nomedia"));
 
-        FileLog.d("selected SD card = " + SharedConfig.storageCacheDir);
+            mediaDirs.put(FileLoader.MEDIA_DIR_CACHE, cachePath);
+            if (BuildVars.LOGS_ENABLED) {
+                FileLog.d("cache path = " + cachePath);
+            }
 
-        try {
-            if (Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) {
-                File path = Environment.getExternalStorageDirectory();
-                if (!TextUtils.isEmpty(SharedConfig.storageCacheDir)) {
-                    ArrayList<File> dirs = AndroidUtilities.getRootDirs();
-                    if (dirs != null) {
+            FileLog.d("selected SD card = " + SharedConfig.storageCacheDir);
+
+            try {
+                if (Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) {
+                    File path = Environment.getExternalStorageDirectory();
+                    if (!TextUtils.isEmpty(SharedConfig.storageCacheDir)) {
+                        ArrayList<File> dirs = AndroidUtilities.getRootDirs();
+                        if (dirs != null) {
+                            for (int a = 0, N = dirs.size(); a < N; a++) {
+                                File dir = dirs.get(a);
+                                FileLog.d("root dir " + a + " " + dir);
+                                if (dir.getAbsolutePath().startsWith(SharedConfig.storageCacheDir)) {
+                                    path = dir;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!path.getAbsolutePath().startsWith(SharedConfig.storageCacheDir)) {
+                            File[] dirsDebug = ApplicationLoader.applicationContext.getExternalFilesDirs(null);
+                            if (dirsDebug != null) {
+                                for (int a = 0; a < dirsDebug.length; a++) {
+                                    if (dirsDebug[a] == null) {
+                                        continue;
+                                    }
+                                    FileLog.d("dirsDebug " + a + " " + dirsDebug[a]);
+                                }
+                            }
+                        }
+                    }
+
+                    FileLog.d("external storage = " + path);
+
+                    File publicMediaDir = null;
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        File newPath;
+                        try {
+                            if (ApplicationLoader.applicationContext.getExternalMediaDirs().length > 0) {
+                                publicMediaDir = getPublicStorageDir();
+                                publicMediaDir = new File(publicMediaDir, "Telegram");
+                                publicMediaDir.mkdirs();
+                            }
+                        } catch (Exception e) {
+                            FileLog.e(e);
+                        }
+                        newPath = ApplicationLoader.applicationContext.getExternalFilesDir(null);
+                        telegramPath = new File(newPath, "Telegram");
+                    } else {
+                        boolean isSdCard = !TextUtils.isEmpty(SharedConfig.storageCacheDir) && path.getAbsolutePath().startsWith(SharedConfig.storageCacheDir);
+                        if (!isSdCard) {
+                            if (!(path.exists() ? path.isDirectory() : path.mkdirs()) || !path.canWrite()) {
+                                FileLog.d("can't write to this directory = " + path + " use files dir");
+                                path = ApplicationLoader.applicationContext.getExternalFilesDir(null);
+                            }
+                        }
+                        telegramPath = new File(path, "Telegram");
+                    }
+                    telegramPath.mkdirs();
+
+                    if (!telegramPath.isDirectory()) {
+                        ArrayList<File> dirs = AndroidUtilities.getDataDirs();
                         for (int a = 0, N = dirs.size(); a < N; a++) {
                             File dir = dirs.get(a);
-                            FileLog.d("root dir " + a + " " + dir);
-                            if (dir.getAbsolutePath().startsWith(SharedConfig.storageCacheDir)) {
+                            if (dir != null && !TextUtils.isEmpty(SharedConfig.storageCacheDir) && dir.getAbsolutePath().startsWith(SharedConfig.storageCacheDir)) {
                                 path = dir;
+                                telegramPath = new File(path, "Telegram");
+                                telegramPath.mkdirs();
                                 break;
                             }
                         }
                     }
-                    if (!path.getAbsolutePath().startsWith(SharedConfig.storageCacheDir)) {
-                        File[] dirsDebug = ApplicationLoader.applicationContext.getExternalFilesDirs(null);
-                        if (dirsDebug != null) {
-                            for (int a = 0; a < dirsDebug.length; a++) {
-                                if (dirsDebug[a] == null) {
-                                    continue;
+
+                    if (telegramPath.isDirectory()) {
+                        try {
+                            File imagePath = new File(telegramPath, "Telegram Images");
+                            imagePath.mkdir();
+                            if (imagePath.isDirectory() && canMoveFiles(cachePath, imagePath, FileLoader.MEDIA_DIR_IMAGE)) {
+                                if (BuildVars.NO_SCOPED_STORAGE) {
+                                    AndroidUtilities.createEmptyFile(new File(imagePath, ".nomedia"));
                                 }
-                                FileLog.d("dirsDebug " + a + " " + dirsDebug[a]);
+                                mediaDirs.put(FileLoader.MEDIA_DIR_IMAGE, imagePath);
+                                if (BuildVars.LOGS_ENABLED) {
+                                    FileLog.d("image path = " + imagePath);
+                                }
                             }
+                        } catch (Exception e) {
+                            FileLog.e(e);
+                        }
+
+                        try {
+                            File videoPath = new File(telegramPath, "Telegram Video");
+                            videoPath.mkdir();
+                            if (videoPath.isDirectory() && canMoveFiles(cachePath, videoPath, FileLoader.MEDIA_DIR_VIDEO)) {
+                                if (BuildVars.NO_SCOPED_STORAGE) {
+                                    AndroidUtilities.createEmptyFile(new File(videoPath, ".nomedia"));
+                                }
+                                mediaDirs.put(FileLoader.MEDIA_DIR_VIDEO, videoPath);
+                                if (BuildVars.LOGS_ENABLED) {
+                                    FileLog.d("video path = " + videoPath);
+                                }
+                            }
+                        } catch (Exception e) {
+                            FileLog.e(e);
+                        }
+
+                        try {
+                            File audioPath = new File(telegramPath, "Telegram Audio");
+                            audioPath.mkdir();
+                            if (audioPath.isDirectory() && canMoveFiles(cachePath, audioPath, FileLoader.MEDIA_DIR_AUDIO)) {
+                                AndroidUtilities.createEmptyFile(new File(audioPath, ".nomedia"));
+                                mediaDirs.put(FileLoader.MEDIA_DIR_AUDIO, audioPath);
+                                if (BuildVars.LOGS_ENABLED) {
+                                    FileLog.d("audio path = " + audioPath);
+                                }
+                            }
+                        } catch (Exception e) {
+                            FileLog.e(e);
+                        }
+
+                        try {
+                            File documentPath = new File(telegramPath, "Telegram Documents");
+                            documentPath.mkdir();
+                            if (documentPath.isDirectory() && canMoveFiles(cachePath, documentPath, FileLoader.MEDIA_DIR_DOCUMENT)) {
+                                AndroidUtilities.createEmptyFile(new File(documentPath, ".nomedia"));
+                                mediaDirs.put(FileLoader.MEDIA_DIR_DOCUMENT, documentPath);
+                                if (BuildVars.LOGS_ENABLED) {
+                                    FileLog.d("documents path = " + documentPath);
+                                }
+                            }
+                        } catch (Exception e) {
+                            FileLog.e(e);
+                        }
+
+                        try {
+                            File normalNamesPath = new File(telegramPath, "Telegram Files");
+                            normalNamesPath.mkdir();
+                            if (normalNamesPath.isDirectory() && canMoveFiles(cachePath, normalNamesPath, FileLoader.MEDIA_DIR_FILES)) {
+                                AndroidUtilities.createEmptyFile(new File(normalNamesPath, ".nomedia"));
+                                mediaDirs.put(FileLoader.MEDIA_DIR_FILES, normalNamesPath);
+                                if (BuildVars.LOGS_ENABLED) {
+                                    FileLog.d("files path = " + normalNamesPath);
+                                }
+                            }
+                        } catch (Exception e) {
+                            FileLog.e(e);
+                        }
+
+                        try {
+                            File normalNamesPath = new File(telegramPath, "Telegram Stories");
+                            normalNamesPath.mkdir();
+                            if (normalNamesPath.isDirectory() && canMoveFiles(cachePath, normalNamesPath, FileLoader.MEDIA_DIR_STORIES)) {
+                                AndroidUtilities.createEmptyFile(new File(normalNamesPath, ".nomedia"));
+                                mediaDirs.put(FileLoader.MEDIA_DIR_STORIES, normalNamesPath);
+                                if (BuildVars.LOGS_ENABLED) {
+                                    FileLog.d("stories path = " + normalNamesPath);
+                                }
+                            }
+                        } catch (Exception e) {
+                            FileLog.e(e);
                         }
                     }
-                }
-
-                FileLog.d("external storage = " + path);
-
-                File publicMediaDir = null;
-                if (Build.VERSION.SDK_INT >= 30) {
-                    File newPath;
-                    try {
-                        if (ApplicationLoader.applicationContext.getExternalMediaDirs().length > 0) {
-                            publicMediaDir = getPublicStorageDir();
-                            publicMediaDir = new File(publicMediaDir, "Telegram");
-                            publicMediaDir.mkdirs();
+                    if (publicMediaDir != null && publicMediaDir.isDirectory()) {
+                        try {
+                            File imagePath = new File(publicMediaDir, "Telegram Images");
+                            imagePath.mkdir();
+                            if (imagePath.isDirectory() && canMoveFiles(cachePath, imagePath, FileLoader.MEDIA_DIR_IMAGE)) {
+                                mediaDirs.put(FileLoader.MEDIA_DIR_IMAGE_PUBLIC, imagePath);
+                                if (BuildVars.LOGS_ENABLED) {
+                                    FileLog.d("image path = " + imagePath);
+                                }
+                            }
+                        } catch (Exception e) {
+                            FileLog.e(e);
                         }
-                    } catch (Exception e) {
-                        FileLog.e(e);
+
+                        try {
+                            File videoPath = new File(publicMediaDir, "Telegram Video");
+                            videoPath.mkdir();
+                            if (videoPath.isDirectory() && canMoveFiles(cachePath, videoPath, FileLoader.MEDIA_DIR_VIDEO)) {
+                                mediaDirs.put(FileLoader.MEDIA_DIR_VIDEO_PUBLIC, videoPath);
+                                if (BuildVars.LOGS_ENABLED) {
+                                    FileLog.d("video path = " + videoPath);
+                                }
+                            }
+                        } catch (Exception e) {
+                            FileLog.e(e);
+                        }
                     }
-                    newPath = ApplicationLoader.applicationContext.getExternalFilesDir(null);
-                    telegramPath = new File(newPath, "Telegram");
                 } else {
-                    boolean isSdCard = !TextUtils.isEmpty(SharedConfig.storageCacheDir) && path.getAbsolutePath().startsWith(SharedConfig.storageCacheDir);
-                    if (!isSdCard) {
-                        if (!(path.exists() ? path.isDirectory() : path.mkdirs()) || !path.canWrite()) {
-                            FileLog.d("can't write to this directory = " + path + " use files dir");
-                            path = ApplicationLoader.applicationContext.getExternalFilesDir(null);
-                        }
-                    }
-                    telegramPath = new File(path, "Telegram");
-                }
-                telegramPath.mkdirs();
-
-                if (!telegramPath.isDirectory()) {
-                    ArrayList<File> dirs = AndroidUtilities.getDataDirs();
-                    for (int a = 0, N = dirs.size(); a < N; a++) {
-                        File dir = dirs.get(a);
-                        if (dir != null && !TextUtils.isEmpty(SharedConfig.storageCacheDir) && dir.getAbsolutePath().startsWith(SharedConfig.storageCacheDir)) {
-                            path = dir;
-                            telegramPath = new File(path, "Telegram");
-                            telegramPath.mkdirs();
-                            break;
-                        }
+                    if (BuildVars.LOGS_ENABLED) {
+                        FileLog.d("this Android can't rename files");
                     }
                 }
-
-                if (telegramPath.isDirectory()) {
-                    try {
-                        File imagePath = new File(telegramPath, "Telegram Images");
-                        imagePath.mkdir();
-                        if (imagePath.isDirectory() && canMoveFiles(cachePath, imagePath, FileLoader.MEDIA_DIR_IMAGE)) {
-                            if (BuildVars.NO_SCOPED_STORAGE) {
-                                AndroidUtilities.createEmptyFile(new File(imagePath, ".nomedia"));
-                            }
-                            mediaDirs.put(FileLoader.MEDIA_DIR_IMAGE, imagePath);
-                            if (BuildVars.LOGS_ENABLED) {
-                                FileLog.d("image path = " + imagePath);
-                            }
-                        }
-                    } catch (Exception e) {
-                        FileLog.e(e);
-                    }
-
-                    try {
-                        File videoPath = new File(telegramPath, "Telegram Video");
-                        videoPath.mkdir();
-                        if (videoPath.isDirectory() && canMoveFiles(cachePath, videoPath, FileLoader.MEDIA_DIR_VIDEO)) {
-                            if (BuildVars.NO_SCOPED_STORAGE) {
-                                AndroidUtilities.createEmptyFile(new File(videoPath, ".nomedia"));
-                            }
-                            mediaDirs.put(FileLoader.MEDIA_DIR_VIDEO, videoPath);
-                            if (BuildVars.LOGS_ENABLED) {
-                                FileLog.d("video path = " + videoPath);
-                            }
-                        }
-                    } catch (Exception e) {
-                        FileLog.e(e);
-                    }
-
-                    try {
-                        File audioPath = new File(telegramPath, "Telegram Audio");
-                        audioPath.mkdir();
-                        if (audioPath.isDirectory() && canMoveFiles(cachePath, audioPath, FileLoader.MEDIA_DIR_AUDIO)) {
-                            AndroidUtilities.createEmptyFile(new File(audioPath, ".nomedia"));
-                            mediaDirs.put(FileLoader.MEDIA_DIR_AUDIO, audioPath);
-                            if (BuildVars.LOGS_ENABLED) {
-                                FileLog.d("audio path = " + audioPath);
-                            }
-                        }
-                    } catch (Exception e) {
-                        FileLog.e(e);
-                    }
-
-                    try {
-                        File documentPath = new File(telegramPath, "Telegram Documents");
-                        documentPath.mkdir();
-                        if (documentPath.isDirectory() && canMoveFiles(cachePath, documentPath, FileLoader.MEDIA_DIR_DOCUMENT)) {
-                            AndroidUtilities.createEmptyFile(new File(documentPath, ".nomedia"));
-                            mediaDirs.put(FileLoader.MEDIA_DIR_DOCUMENT, documentPath);
-                            if (BuildVars.LOGS_ENABLED) {
-                                FileLog.d("documents path = " + documentPath);
-                            }
-                        }
-                    } catch (Exception e) {
-                        FileLog.e(e);
-                    }
-
-                    try {
-                        File normalNamesPath = new File(telegramPath, "Telegram Files");
-                        normalNamesPath.mkdir();
-                        if (normalNamesPath.isDirectory() && canMoveFiles(cachePath, normalNamesPath, FileLoader.MEDIA_DIR_FILES)) {
-                            AndroidUtilities.createEmptyFile(new File(normalNamesPath, ".nomedia"));
-                            mediaDirs.put(FileLoader.MEDIA_DIR_FILES, normalNamesPath);
-                            if (BuildVars.LOGS_ENABLED) {
-                                FileLog.d("files path = " + normalNamesPath);
-                            }
-                        }
-                    } catch (Exception e) {
-                        FileLog.e(e);
-                    }
-
-                    try {
-                        File normalNamesPath = new File(telegramPath, "Telegram Stories");
-                        normalNamesPath.mkdir();
-                        if (normalNamesPath.isDirectory() && canMoveFiles(cachePath, normalNamesPath, FileLoader.MEDIA_DIR_STORIES)) {
-                            AndroidUtilities.createEmptyFile(new File(normalNamesPath, ".nomedia"));
-                            mediaDirs.put(FileLoader.MEDIA_DIR_STORIES, normalNamesPath);
-                            if (BuildVars.LOGS_ENABLED) {
-                                FileLog.d("stories path = " + normalNamesPath);
-                            }
-                        }
-                    } catch (Exception e) {
-                        FileLog.e(e);
-                    }
-                }
-                if (publicMediaDir != null && publicMediaDir.isDirectory()) {
-                    try {
-                        File imagePath = new File(publicMediaDir, "Telegram Images");
-                        imagePath.mkdir();
-                        if (imagePath.isDirectory() && canMoveFiles(cachePath, imagePath, FileLoader.MEDIA_DIR_IMAGE)) {
-                            mediaDirs.put(FileLoader.MEDIA_DIR_IMAGE_PUBLIC, imagePath);
-                            if (BuildVars.LOGS_ENABLED) {
-                                FileLog.d("image path = " + imagePath);
-                            }
-                        }
-                    } catch (Exception e) {
-                        FileLog.e(e);
-                    }
-
-                    try {
-                        File videoPath = new File(publicMediaDir, "Telegram Video");
-                        videoPath.mkdir();
-                        if (videoPath.isDirectory() && canMoveFiles(cachePath, videoPath, FileLoader.MEDIA_DIR_VIDEO)) {
-                            mediaDirs.put(FileLoader.MEDIA_DIR_VIDEO_PUBLIC, videoPath);
-                            if (BuildVars.LOGS_ENABLED) {
-                                FileLog.d("video path = " + videoPath);
-                            }
-                        }
-                    } catch (Exception e) {
-                        FileLog.e(e);
-                    }
-                }
-            } else {
-                if (BuildVars.LOGS_ENABLED) {
-                    FileLog.d("this Android can't rename files");
-                }
-            }
-            SharedConfig.checkSaveToGalleryFiles();
-        } catch (Exception e) {
-            FileLog.e(e);
-        }
-
-        return mediaDirs;
-    }
-
-    @RequiresApi(api = Build.VERSION_CODES.LOLLIPOP)
-    private File getPublicStorageDir() {
-        File publicMediaDir = ApplicationLoader.applicationContext.getExternalMediaDirs()[0];
-        if (!TextUtils.isEmpty(SharedConfig.storageCacheDir)) {
-            for (int i = 0; i < ApplicationLoader.applicationContext.getExternalMediaDirs().length; i++) {
-                File f = ApplicationLoader.applicationContext.getExternalMediaDirs()[i];
-                if (f != null && f.getPath().startsWith(SharedConfig.storageCacheDir)) {
-                    publicMediaDir = ApplicationLoader.applicationContext.getExternalMediaDirs()[i];
-                }
-            }
-        }
-        return publicMediaDir;
-    }
-
-    private boolean canMoveFiles(File from, File to, int type) {
-        RandomAccessFile file = null;
-        try {
-            File srcFile = null;
-            File dstFile = null;
-            if (type == FileLoader.MEDIA_DIR_IMAGE) {
-                srcFile = new File(from, "000000000_999999_temp.f");
-                dstFile = new File(to, "000000000_999999.f");
-            } else if (type == FileLoader.MEDIA_DIR_DOCUMENT || type == FileLoader.MEDIA_DIR_FILES || type == FileLoader.MEDIA_DIR_STORIES) {
-                srcFile = new File(from, "000000000_999999_temp.f");
-                dstFile = new File(to, "000000000_999999.f");
-            } else if (type == FileLoader.MEDIA_DIR_AUDIO) {
-                srcFile = new File(from, "000000000_999999_temp.f");
-                dstFile = new File(to, "000000000_999999.f");
-            } else if (type == FileLoader.MEDIA_DIR_VIDEO) {
-                srcFile = new File(from, "000000000_999999_temp.f");
-                dstFile = new File(to, "000000000_999999.f");
-            }
-            byte[] buffer = new byte[1024];
-            srcFile.createNewFile();
-            file = new RandomAccessFile(srcFile, "rws");
-            file.write(buffer);
-            file.close();
-            file = null;
-            boolean canRename = srcFile.renameTo(dstFile);
-            srcFile.delete();
-            dstFile.delete();
-            if (canRename) {
-                return true;
-            }
-        } catch (Exception e) {
-            FileLog.e(e);
-        } finally {
-            try {
-                if (file != null) {
-                    file.close();
-                }
+                SharedConfig.checkSaveToGalleryFiles();
             } catch (Exception e) {
                 FileLog.e(e);
             }
-        }
-        return false;
-    }
 
-    public Float getFileProgress(String location) {
-        if (location == null) {
-            return null;
+            return mediaDirs;
         }
-        long[] progress = fileProgresses.get(location);
-        if (progress == null) {
-            return null;
-        }
-        if (progress[1] == 0) {
-            return 0.0f;
-        }
-        return Math.min(1f, progress[0] / (float) progress[1]);
-    }
 
-    public long[] getFileProgressSizes(String location) {
-        if (location == null) {
-            return null;
-        }
-        return fileProgresses.get(location);
-    }
-
-    public String getReplacedKey(String oldKey) {
-        if (oldKey == null) {
-            return null;
-        }
-        return replacedBitmaps.get(oldKey);
-    }
-
-    private void performReplace(String oldKey, String newKey) {
-        LruCache<BitmapDrawable> currentCache = memCache;
-        BitmapDrawable b = currentCache.get(oldKey);
-        if (b == null) {
-            currentCache = smallImagesMemCache;
-            b = currentCache.get(oldKey);
-        }
-        replacedBitmaps.put(oldKey, newKey);
-        if (b != null) {
-            BitmapDrawable oldBitmap = currentCache.get(newKey);
-            boolean dontChange = false;
-            if (oldBitmap != null && oldBitmap.getBitmap() != null && b.getBitmap() != null) {
-                Bitmap oldBitmapObject = oldBitmap.getBitmap();
-                Bitmap newBitmapObject = b.getBitmap();
-                if (oldBitmapObject.getWidth() > newBitmapObject.getWidth() || oldBitmapObject.getHeight() > newBitmapObject.getHeight()) {
-                    dontChange = true;
+        @RequiresApi(api = Build.VERSION_CODES.LOLLIPOP)
+        private File getPublicStorageDir() {
+            File publicMediaDir = ApplicationLoader.applicationContext.getExternalMediaDirs()[0];
+            if (!TextUtils.isEmpty(SharedConfig.storageCacheDir)) {
+                for (int i = 0; i < ApplicationLoader.applicationContext.getExternalMediaDirs().length; i++) {
+                    File f = ApplicationLoader.applicationContext.getExternalMediaDirs()[i];
+                    if (f != null && f.getPath().startsWith(SharedConfig.storageCacheDir)) {
+                        publicMediaDir = ApplicationLoader.applicationContext.getExternalMediaDirs()[i];
+                    }
                 }
             }
-            if (!dontChange) {
-                ignoreRemoval = oldKey;
-                currentCache.remove(oldKey);
-                currentCache.put(newKey, b);
-                ignoreRemoval = null;
-            } else {
-                currentCache.remove(oldKey);
+            return publicMediaDir;
+        }
+
+        private boolean canMoveFiles(File from, File to, int type) {
+            RandomAccessFile file = null;
+            try {
+                File srcFile = null;
+                File dstFile = null;
+                if (type == FileLoader.MEDIA_DIR_IMAGE) {
+                    srcFile = new File(from, "000000000_999999_temp.f");
+                    dstFile = new File(to, "000000000_999999.f");
+                } else if (type == FileLoader.MEDIA_DIR_DOCUMENT || type == FileLoader.MEDIA_DIR_FILES || type == FileLoader.MEDIA_DIR_STORIES) {
+                    srcFile = new File(from, "000000000_999999_temp.f");
+                    dstFile = new File(to, "000000000_999999.f");
+                } else if (type == FileLoader.MEDIA_DIR_AUDIO) {
+                    srcFile = new File(from, "000000000_999999_temp.f");
+                    dstFile = new File(to, "000000000_999999.f");
+                } else if (type == FileLoader.MEDIA_DIR_VIDEO) {
+                    srcFile = new File(from, "000000000_999999_temp.f");
+                    dstFile = new File(to, "000000000_999999.f");
+                }
+                byte[] buffer = new byte[1024];
+                srcFile.createNewFile();
+                file = new RandomAccessFile(srcFile, "rws");
+                file.write(buffer);
+                file.close();
+                file = null;
+                boolean canRename = srcFile.renameTo(dstFile);
+                srcFile.delete();
+                dstFile.delete();
+                if (canRename) {
+                    return true;
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            } finally {
+                try {
+                    if (file != null) {
+                        file.close();
+                    }
+                } catch (Exception e) {
+                    FileLog.e(e);
+                }
+            }
+            return false;
+        }
+
+        public Float getFileProgress(String location) {
+            if (location == null) {
+                return null;
+            }
+            long[] progress = fileProgresses.get(location);
+            if (progress == null) {
+                return null;
+            }
+            if (progress[1] == 0) {
+                return 0.0f;
+            }
+            return Math.min(1f, progress[0] / (float) progress[1]);
+        }
+
+        public long[] getFileProgressSizes(String location) {
+            if (location == null) {
+                return null;
+            }
+            return fileProgresses.get(location);
+        }
+
+        public String getReplacedKey(String oldKey) {
+            if (oldKey == null) {
+                return null;
+            }
+            return replacedBitmaps.get(oldKey);
+        }
+
+        private void performReplace(String oldKey, String newKey) {
+            LruCache<BitmapDrawable> currentCache = memCache;
+            BitmapDrawable b = currentCache.get(oldKey);
+            if (b == null) {
+                currentCache = smallImagesMemCache;
+                b = currentCache.get(oldKey);
+            }
+            replacedBitmaps.put(oldKey, newKey);
+            if (b != null) {
+                BitmapDrawable oldBitmap = currentCache.get(newKey);
+                boolean dontChange = false;
+                if (oldBitmap != null && oldBitmap.getBitmap() != null && b.getBitmap() != null) {
+                    Bitmap oldBitmapObject = oldBitmap.getBitmap();
+                    Bitmap newBitmapObject = b.getBitmap();
+                    if (oldBitmapObject.getWidth() > newBitmapObject.getWidth() || oldBitmapObject.getHeight() > newBitmapObject.getHeight()) {
+                        dontChange = true;
+                    }
+                }
+                if (!dontChange) {
+                    ignoreRemoval = oldKey;
+                    currentCache.remove(oldKey);
+                    currentCache.put(newKey, b);
+                    ignoreRemoval = null;
+                } else {
+                    currentCache.remove(oldKey);
+                }
+            }
+            Integer val = bitmapUseCounts.get(oldKey);
+            if (val != null) {
+                bitmapUseCounts.put(newKey, val);
+                bitmapUseCounts.remove(oldKey);
             }
         }
-        Integer val = bitmapUseCounts.get(oldKey);
-        if (val != null) {
-            bitmapUseCounts.put(newKey, val);
-            bitmapUseCounts.remove(oldKey);
-        }
-    }
 
-    public void incrementUseCount(String key) {
-        Integer count = bitmapUseCounts.get(key);
-        if (count == null) {
-            bitmapUseCounts.put(key, 1);
-        } else {
-            bitmapUseCounts.put(key, count + 1);
+        public void incrementUseCount(String key) {
+            Integer count = bitmapUseCounts.get(key);
+            if (count == null) {
+                bitmapUseCounts.put(key, 1);
+            } else {
+                bitmapUseCounts.put(key, count + 1);
+            }
         }
-    }
 
-    public boolean decrementUseCount(String key) {
-        Integer count = bitmapUseCounts.get(key);
-        if (count == null) {
-            return true;
+        public boolean decrementUseCount(String key) {
+            Integer count = bitmapUseCounts.get(key);
+            if (count == null) {
+                return true;
+            }
+            if (count == 1) {
+                bitmapUseCounts.remove(key);
+                return true;
+            } else {
+                bitmapUseCounts.put(key, count - 1);
+            }
+            return false;
         }
-        if (count == 1) {
+
+        public void removeImage(String key) {
             bitmapUseCounts.remove(key);
-            return true;
-        } else {
-            bitmapUseCounts.put(key, count - 1);
+            memCache.remove(key);
+            smallImagesMemCache.remove(key);
         }
-        return false;
-    }
 
-    public void removeImage(String key) {
-        bitmapUseCounts.remove(key);
-        memCache.remove(key);
-        smallImagesMemCache.remove(key);
-    }
-
-    public boolean isInMemCache(String key, boolean animated) {
-        if (animated) {
-            return getFromLottieCache(key) != null;
-        } else {
-            return getFromMemCache(key) != null;
-        }
-    }
-
-    public void clearMemory() {
-        smallImagesMemCache.evictAll();
-        memCache.evictAll();
-        lottieMemCache.evictAll();
-    }
-
-    private void removeFromWaitingForThumb(int TAG, ImageReceiver imageReceiver) {
-        String location = waitingForQualityThumbByTag.get(TAG);
-        if (location != null) {
-            ThumbGenerateInfo info = waitingForQualityThumb.get(location);
-            if (info != null) {
-                int index = info.imageReceiverArray.indexOf(imageReceiver);
-                if (index >= 0) {
-                    info.imageReceiverArray.remove(index);
-                    info.imageReceiverGuidsArray.remove(index);
-                }
-                if (info.imageReceiverArray.isEmpty()) {
-                    waitingForQualityThumb.remove(location);
-                }
+        public boolean isInMemCache(String key, boolean animated) {
+            if (animated) {
+                return getFromLottieCache(key) != null;
+            } else {
+                return getFromMemCache(key) != null;
             }
-            waitingForQualityThumbByTag.remove(TAG);
         }
-    }
 
-    public void changeFileLoadingPriorityForImageReceiver(ImageReceiver imageReceiver) {
-        if (imageReceiver == null) {
-            return;
+        public void clearMemory() {
+            smallImagesMemCache.evictAll();
+            memCache.evictAll();
+            lottieMemCache.evictAll();
         }
-        int newPriority = imageReceiver.getFileLoadingPriority();
-        imageLoadQueue.postRunnable(() -> {
-            for (int a = 0; a < 3; a++) {
-                int type;
-                if (a == 0) {
-                    type = ImageReceiver.TYPE_THUMB;
-                } else if (a == 1) {
-                    type = ImageReceiver.TYPE_IMAGE;
-                } else {
-                    type = ImageReceiver.TYPE_MEDIA;
-                }
-                int TAG = imageReceiver.getTag(type);
-                if (TAG != 0) {
-                    CacheImage ei = imageLoadingByTag.get(TAG);
-                    if (ei != null) {
-                        ei.changePriority(newPriority);
+
+        private void removeFromWaitingForThumb(int TAG, ImageReceiver imageReceiver) {
+            String location = waitingForQualityThumbByTag.get(TAG);
+            if (location != null) {
+                ThumbGenerateInfo info = waitingForQualityThumb.get(location);
+                if (info != null) {
+                    int index = info.imageReceiverArray.indexOf(imageReceiver);
+                    if (index >= 0) {
+                        info.imageReceiverArray.remove(index);
+                        info.imageReceiverGuidsArray.remove(index);
+                    }
+                    if (info.imageReceiverArray.isEmpty()) {
+                        waitingForQualityThumb.remove(location);
                     }
                 }
+                waitingForQualityThumbByTag.remove(TAG);
             }
-        });
-    }
-
-    public void cancelLoadingForImageReceiver(final ImageReceiver imageReceiver, final boolean cancelAll) {
-        if (imageReceiver == null) {
-            return;
         }
-        WebInstantView.cancelLoadPhoto(imageReceiver);
-        ArrayList<Runnable> runnables = imageReceiver.getLoadingOperations();
-        ArrayList<Runnable> runnablesCopy;
-        synchronized (runnables) {
-            if (!runnables.isEmpty()) {
-                runnablesCopy = new ArrayList<>(runnables);
+
+        public void changeFileLoadingPriorityForImageReceiver(ImageReceiver imageReceiver) {
+            if (imageReceiver == null) {
+                return;
+            }
+            int newPriority = imageReceiver.getFileLoadingPriority();
+            imageLoadQueue.postRunnable(() -> {
+                for (int a = 0; a < 3; a++) {
+                    int type;
+                    if (a == 0) {
+                        type = ImageReceiver.TYPE_THUMB;
+                    } else if (a == 1) {
+                        type = ImageReceiver.TYPE_IMAGE;
+                    } else {
+                        type = ImageReceiver.TYPE_MEDIA;
+                    }
+                    int TAG = imageReceiver.getTag(type);
+                    if (TAG != 0) {
+                        CacheImage ei = imageLoadingByTag.get(TAG);
+                        if (ei != null) {
+                            ei.changePriority(newPriority);
+                        }
+                    }
+                }
+            });
+        }
+
+        public void cancelLoadingForImageReceiver(final ImageReceiver imageReceiver, final boolean cancelAll) {
+            if (imageReceiver == null) {
+                return;
+            }
+            WebInstantView.cancelLoadPhoto(imageReceiver);
+            ArrayList<Runnable> runnables = imageReceiver.getLoadingOperations();
+            ArrayList<Runnable> runnablesCopy;
+            synchronized (runnables) {
+                if (!runnables.isEmpty()) {
+                    runnablesCopy = new ArrayList<>(runnables);
+                    runnables.clear();
+                } else {
+                    runnablesCopy = null;
+                }
+            }
+            if (runnablesCopy != null) {
+                for (Runnable runnable : runnablesCopy) {
+                    imageLoadQueue.cancelRunnable(runnable);
+                }
+            }
+            /*if (!runnables.isEmpty()) {
+                for (int i = 0; i < runnables.size(); i++) {
+                    imageLoadQueue.cancelRunnable(runnables.get(i));
+                }
                 runnables.clear();
-            } else {
-                runnablesCopy = null;
-            }
-        }
-        if (runnablesCopy != null) {
-            for (Runnable runnable : runnablesCopy) {
-                imageLoadQueue.cancelRunnable(runnable);
-            }
-        }
-        /*if (!runnables.isEmpty()) {
-            for (int i = 0; i < runnables.size(); i++) {
-                imageLoadQueue.cancelRunnable(runnables.get(i));
-            }
-            runnables.clear();
-        }*/
-        imageReceiver.addLoadingImageRunnable(null);
-        imageLoadQueue.postRunnable(() -> {
-            for (int a = 0; a < 3; a++) {
-                int type;
-                if (a > 0 && !cancelAll) {
-                    return;
+            }*/
+            imageReceiver.addLoadingImageRunnable(null);
+            imageLoadQueue.postRunnable(() -> {
+                for (int a = 0; a < 3; a++) {
+                    int type;
+                    if (a > 0 && !cancelAll) {
+                        return;
+                    }
+                    if (a == 0) {
+                        type = ImageReceiver.TYPE_THUMB;
+                    } else if (a == 1) {
+                        type = ImageReceiver.TYPE_IMAGE;
+                    } else {
+                        type = ImageReceiver.TYPE_MEDIA;
+                    }
+                    int TAG = imageReceiver.getTag(type);
+                    if (TAG != 0) {
+                        removeFromWaitingForThumb(TAG, imageReceiver);
+                        CacheImage ei = imageLoadingByTag.get(TAG);
+                        if (ei != null) {
+                            ei.removeImageReceiver(imageReceiver);
+                        }
+                    }
                 }
-                if (a == 0) {
-                    type = ImageReceiver.TYPE_THUMB;
-                } else if (a == 1) {
-                    type = ImageReceiver.TYPE_IMAGE;
+            });
+        }
+
+        public BitmapDrawable getImageFromMemory(TLObject fileLocation, String httpUrl, String filter) {
+            if (fileLocation == null && httpUrl == null) {
+                return null;
+            }
+            String key = null;
+            if (httpUrl != null) {
+                key = Utilities.MD5(httpUrl);
+            } else {
+                if (fileLocation instanceof TLRPC.FileLocation) {
+                    TLRPC.FileLocation location = (TLRPC.FileLocation) fileLocation;
+                    key = location.volume_id + "_" + location.local_id;
+                } else if (fileLocation instanceof TLRPC.Document) {
+                    TLRPC.Document location = (TLRPC.Document) fileLocation;
+                    key = location.dc_id + "_" + location.id;
+                } else if (fileLocation instanceof SecureDocument) {
+                    SecureDocument location = (SecureDocument) fileLocation;
+                    key = location.secureFile.dc_id + "_" + location.secureFile.id;
+                } else if (fileLocation instanceof WebFile) {
+                    WebFile location = (WebFile) fileLocation;
+                    key = Utilities.MD5(location.url);
+                }
+            }
+            if (filter != null) {
+                key += "@" + filter;
+            }
+            return getFromMemCache(key);
+        }
+
+        private void replaceImageInCacheInternal(final String oldKey, final String newKey, final ImageLocation newLocation) {
+            for (int i = 0; i < 2; i++) {
+                ArrayList<String> arr;
+                if (i == 0) {
+                    arr = memCache.getFilterKeys(oldKey);
                 } else {
-                    type = ImageReceiver.TYPE_MEDIA;
+                    arr = smallImagesMemCache.getFilterKeys(oldKey);
                 }
-                int TAG = imageReceiver.getTag(type);
-                if (TAG != 0) {
-                    removeFromWaitingForThumb(TAG, imageReceiver);
-                    CacheImage ei = imageLoadingByTag.get(TAG);
-                    if (ei != null) {
-                        ei.removeImageReceiver(imageReceiver);
+                if (arr != null) {
+                    for (int a = 0; a < arr.size(); a++) {
+                        String filter = arr.get(a);
+                        String oldK = oldKey + "@" + filter;
+                        String newK = newKey + "@" + filter;
+                        performReplace(oldK, newK);
+                        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.didReplacedPhotoInMemCache, oldK, newK, newLocation);
                     }
+                } else {
+                    performReplace(oldKey, newKey);
+                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.didReplacedPhotoInMemCache, oldKey, newKey, newLocation);
                 }
             }
-        });
-    }
+        }
 
-    public BitmapDrawable getImageFromMemory(TLObject fileLocation, String httpUrl, String filter) {
-        if (fileLocation == null && httpUrl == null) {
-            return null;
+        private static String cutFilter(String key) {
+            if (key == null) return null;
+            int index = key.indexOf('@');
+            if (index >= 0)
+                return key.substring(0, index);
+            return key;
         }
-        String key = null;
-        if (httpUrl != null) {
-            key = Utilities.MD5(httpUrl);
-        } else {
-            if (fileLocation instanceof TLRPC.FileLocation) {
-                TLRPC.FileLocation location = (TLRPC.FileLocation) fileLocation;
-                key = location.volume_id + "_" + location.local_id;
-            } else if (fileLocation instanceof TLRPC.Document) {
-                TLRPC.Document location = (TLRPC.Document) fileLocation;
-                key = location.dc_id + "_" + location.id;
-            } else if (fileLocation instanceof SecureDocument) {
-                SecureDocument location = (SecureDocument) fileLocation;
-                key = location.secureFile.dc_id + "_" + location.secureFile.id;
-            } else if (fileLocation instanceof WebFile) {
-                WebFile location = (WebFile) fileLocation;
-                key = Utilities.MD5(location.url);
-            }
-        }
-        if (filter != null) {
-            key += "@" + filter;
-        }
-        return getFromMemCache(key);
-    }
 
-    private void replaceImageInCacheInternal(final String oldKey, final String newKey, final ImageLocation newLocation) {
-        for (int i = 0; i < 2; i++) {
-            ArrayList<String> arr;
-            if (i == 0) {
-                arr = memCache.getFilterKeys(oldKey);
+        public void replaceImageInCache(final String oldKey, final String newKey, final ImageLocation newLocation, boolean post) {
+            if (post) {
+                AndroidUtilities.runOnUIThread(() -> replaceImageInCacheInternal(oldKey, newKey, newLocation));
             } else {
-                arr = smallImagesMemCache.getFilterKeys(oldKey);
+                replaceImageInCacheInternal(oldKey, newKey, newLocation);
             }
-            if (arr != null) {
-                for (int a = 0; a < arr.size(); a++) {
-                    String filter = arr.get(a);
-                    String oldK = oldKey + "@" + filter;
-                    String newK = newKey + "@" + filter;
-                    performReplace(oldK, newK);
-                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.didReplacedPhotoInMemCache, oldK, newK, newLocation);
-                }
+        }
+
+        public void putImageToCache(BitmapDrawable bitmap, String key, boolean smallImage) {
+            if (key.endsWith("_nocache")) return;
+            if (smallImage) {
+                smallImagesMemCache.put(key, bitmap);
             } else {
-                performReplace(oldKey, newKey);
-                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.didReplacedPhotoInMemCache, oldKey, newKey, newLocation);
-            }
-        }
-    }
-
-    private static String cutFilter(String key) {
-        if (key == null) return null;
-        int index = key.indexOf('@');
-        if (index >= 0)
-            return key.substring(0, index);
-        return key;
-    }
-
-    public void replaceImageInCache(final String oldKey, final String newKey, final ImageLocation newLocation, boolean post) {
-        if (post) {
-            AndroidUtilities.runOnUIThread(() -> replaceImageInCacheInternal(oldKey, newKey, newLocation));
-        } else {
-            replaceImageInCacheInternal(oldKey, newKey, newLocation);
-        }
-    }
-
-    public void putImageToCache(BitmapDrawable bitmap, String key, boolean smallImage) {
-        if (key.endsWith("_nocache")) return;
-        if (smallImage) {
-            smallImagesMemCache.put(key, bitmap);
-        } else {
-            memCache.put(key, bitmap);
-        }
-    }
-
-    private void generateThumb(int mediaType, File originalPath, ThumbGenerateInfo info) {
-        if (mediaType != FileLoader.MEDIA_DIR_IMAGE && mediaType != FileLoader.MEDIA_DIR_VIDEO && mediaType != FileLoader.MEDIA_DIR_DOCUMENT || originalPath == null || info == null) {
-            return;
-        }
-        String name = FileLoader.getAttachFileName(info.parentDocument);
-        ThumbGenerateTask task = thumbGenerateTasks.get(name);
-        if (task == null) {
-            task = new ThumbGenerateTask(mediaType, originalPath, info);
-            thumbGeneratingQueue.postRunnable(task);
-        }
-    }
-
-    public void cancelForceLoadingForImageReceiver(final ImageReceiver imageReceiver) {
-        if (imageReceiver == null) {
-            return;
-        }
-        final String key = imageReceiver.getImageKey();
-        if (key == null) {
-            return;
-        }
-        imageLoadQueue.postRunnable(() -> forceLoadingImages.remove(key));
-    }
-
-    private void createLoadOperationForImageReceiver(final ImageReceiver imageReceiver, final String key, final String url, final String ext, final ImageLocation imageLocation, final String filter, final long size, final int cacheType, final int type, final int thumb, int guid) {
-        if (imageReceiver == null || url == null || key == null || imageLocation == null) {
-            return;
-        }
-        int TAG = imageReceiver.getTag(type);
-        if (TAG == 0) {
-            imageReceiver.setTag(TAG = lastImageNum, type);
-            lastImageNum++;
-            if (lastImageNum == Integer.MAX_VALUE) {
-                lastImageNum = 0;
+                memCache.put(key, bitmap);
             }
         }
 
-        final int finalTag = TAG;
-        final boolean finalIsNeedsQualityThumb = imageReceiver.isNeedsQualityThumb();
-        final Object parentObject = imageReceiver.getParentObject();
-        final TLRPC.Document qualityDocument = imageReceiver.getQualityThumbDocument();
-        final boolean shouldGenerateQualityThumb = imageReceiver.isShouldGenerateQualityThumb();
-        final int currentAccount = imageReceiver.getCurrentAccount();
-        final boolean currentKeyQuality = type == ImageReceiver.TYPE_IMAGE && imageReceiver.isCurrentKeyQuality();
+        private void generateThumb(int mediaType, File originalPath, ThumbGenerateInfo info) {
+            if (mediaType != FileLoader.MEDIA_DIR_IMAGE && mediaType != FileLoader.MEDIA_DIR_VIDEO && mediaType != FileLoader.MEDIA_DIR_DOCUMENT || originalPath == null || info == null) {
+                return;
+            }
+            String name = FileLoader.getAttachFileName(info.parentDocument);
+            ThumbGenerateTask task = thumbGenerateTasks.get(name);
+            if (task == null) {
+                task = new ThumbGenerateTask(mediaType, originalPath, info);
+                thumbGeneratingQueue.postRunnable(task);
+            }
+        }
 
-        final Runnable loadOperationRunnable = () -> {
-            boolean added = false;
-            if (thumb != 2) {
-                CacheImage alreadyLoadingUrl = imageLoadingByUrl.get(url);
-                CacheImage alreadyLoadingCache = imageLoadingByKeys.get(key);
-                CacheImage alreadyLoadingImage = imageLoadingByTag.get(finalTag);
-                if (alreadyLoadingImage != null) {
-                    if (alreadyLoadingImage == alreadyLoadingCache) {
-                        alreadyLoadingImage.setImageReceiverGuid(imageReceiver, guid);
-                        added = true;
-                    } else if (alreadyLoadingImage == alreadyLoadingUrl) {
-                        if (alreadyLoadingCache == null) {
-                            alreadyLoadingImage.replaceImageReceiver(imageReceiver, key, filter, type, guid);
-                        }
-                        added = true;
-                    } else {
-                        alreadyLoadingImage.removeImageReceiver(imageReceiver);
-                    }
-                }
+        public void cancelForceLoadingForImageReceiver(final ImageReceiver imageReceiver) {
+            if (imageReceiver == null) {
+                return;
+            }
+            final String key = imageReceiver.getImageKey();
+            if (key == null) {
+                return;
+            }
+            imageLoadQueue.postRunnable(() -> forceLoadingImages.remove(key));
+        }
 
-                if (!added && alreadyLoadingCache != null) {
-                    alreadyLoadingCache.addImageReceiver(imageReceiver, key, filter, type, guid);
-                    added = true;
-                }
-                if (!added && alreadyLoadingUrl != null) {
-                    alreadyLoadingUrl.addImageReceiver(imageReceiver, key, filter, type, guid);
-                    added = true;
+        private void createLoadOperationForImageReceiver(final ImageReceiver imageReceiver, final String key, final String url, final String ext, final ImageLocation imageLocation, final String filter, final long size, final int cacheType, final int type, final int thumb, int guid) {
+            if (imageReceiver == null || url == null || key == null || imageLocation == null) {
+                return;
+            }
+            int TAG = imageReceiver.getTag(type);
+            if (TAG == 0) {
+                imageReceiver.setTag(TAG = lastImageNum, type);
+                lastImageNum++;
+                if (lastImageNum == Integer.MAX_VALUE) {
+                    lastImageNum = 0;
                 }
             }
 
-            if (!added) {
-                boolean onlyCache = false;
-                boolean isQuality = false;
-                File cacheFile = null;
-                boolean cacheFileExists = false;
+            final int finalTag = TAG;
+            final boolean finalIsNeedsQualityThumb = imageReceiver.isNeedsQualityThumb();
+            final Object parentObject = imageReceiver.getParentObject();
+            final TLRPC.Document qualityDocument = imageReceiver.getQualityThumbDocument();
+            final boolean shouldGenerateQualityThumb = imageReceiver.isShouldGenerateQualityThumb();
+            final int currentAccount = imageReceiver.getCurrentAccount();
+            final boolean currentKeyQuality = type == ImageReceiver.TYPE_IMAGE && imageReceiver.isCurrentKeyQuality();
 
-                if (imageLocation.path != null) {
-                    String location = imageLocation.path;
-                    if (!location.startsWith("http") && !location.startsWith("athumb")) {
-                        onlyCache = true;
-                        if (location.startsWith("thumb://")) {
-                            int idx = location.indexOf(":", 8);
-                            if (idx >= 0) {
-                                cacheFile = new File(location.substring(idx + 1));
-                            }
-                        } else if (location.startsWith("vthumb://")) {
-                            int idx = location.indexOf(":", 9);
-                            if (idx >= 0) {
-                                cacheFile = new File(location.substring(idx + 1));
-                            }
-                        } else {
-                            cacheFile = new File(location);
-                        }
-                    }
-                } else if (thumb == 0 && currentKeyQuality) {
-                    onlyCache = true;
-
-                    TLRPC.Document parentDocument;
-                    String localPath;
-                    File cachePath;
-                    boolean forceCache;
-                    String fileName;
-                    int mediaType;
-                    boolean bigThumb;
-                    if (parentObject instanceof MessageObject) {
-                        MessageObject parentMessageObject = (MessageObject) parentObject;
-                        parentDocument = parentMessageObject.getDocument();
-                        localPath = parentMessageObject.messageOwner.attachPath;
-                        cachePath = FileLoader.getInstance(currentAccount).getPathToMessage(parentMessageObject.messageOwner);
-                        mediaType = parentMessageObject.getMediaType();
-                        bigThumb = false;
-                    } else if (qualityDocument != null) {
-                        parentDocument = qualityDocument;
-                        cachePath = FileLoader.getInstance(currentAccount).getPathToAttach(parentDocument, true);
-                        if (MessageObject.isVideoDocument(parentDocument)) {
-                            mediaType = FileLoader.MEDIA_DIR_VIDEO;
-                        } else {
-                            mediaType = FileLoader.MEDIA_DIR_DOCUMENT;
-                        }
-                        localPath = null;
-                        bigThumb = true;
-                    } else {
-                        parentDocument = null;
-                        localPath = null;
-                        cachePath = null;
-                        mediaType = 0;
-                        bigThumb = false;
-                    }
-                    if (parentDocument != null) {
-                        if (finalIsNeedsQualityThumb) {
-                            cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), "q_" + parentDocument.dc_id + "_" + parentDocument.id + ".jpg");
-                            if (!cacheFile.exists()) {
-                                cacheFile = null;
-                            } else {
-                                cacheFileExists = true;
-                            }
-                        }
-
-                        File attachPath = null;
-                        if (!TextUtils.isEmpty(localPath)) {
-                            attachPath = new File(localPath);
-                            if (!attachPath.exists()) {
-                                attachPath = null;
-                            }
-                        }
-                        if (attachPath == null) {
-                            attachPath = cachePath;
-                        }
-
-                        if (cacheFile == null) {
-                            String location = FileLoader.getAttachFileName(parentDocument);
-                            ThumbGenerateInfo info = waitingForQualityThumb.get(location);
-                            if (info == null) {
-                                info = new ThumbGenerateInfo();
-                                info.parentDocument = parentDocument;
-                                info.filter = filter;
-                                info.big = bigThumb;
-                                waitingForQualityThumb.put(location, info);
-                            }
-                            if (!info.imageReceiverArray.contains(imageReceiver)) {
-                                info.imageReceiverArray.add(imageReceiver);
-                                info.imageReceiverGuidsArray.add(guid);
-                            }
-                            waitingForQualityThumbByTag.put(finalTag, location);
-                            if (attachPath.exists() && shouldGenerateQualityThumb) {
-                                generateThumb(mediaType, attachPath, info);
-                            }
-                            return;
-                        }
-                    }
-                }
-
+            final Runnable loadOperationRunnable = () -> {
+                boolean added = false;
                 if (thumb != 2) {
-                    boolean isEncrypted = imageLocation.isEncrypted();
-                    CacheImage img = new CacheImage();
-                    img.priority = imageReceiver.getFileLoadingPriority() == FileLoader.PRIORITY_LOW ? 0 : 1;
-                    if (!currentKeyQuality) {
-                        if (imageLocation.imageType == FileLoader.IMAGE_TYPE_ANIMATION || MessageObject.isGifDocument(imageLocation.webFile) || MessageObject.isGifDocument(imageLocation.document) || MessageObject.isRoundVideoDocument(imageLocation.document) || MessageObject.isVideoSticker(imageLocation.document)) {
-                            img.imageType = FileLoader.IMAGE_TYPE_ANIMATION;
-                        } else if (imageLocation.path != null) {
-                            String location = imageLocation.path;
-                            if (!location.startsWith("vthumb") && !location.startsWith("thumb")) {
-                                String trueExt = getHttpUrlExtension(location, "jpg");
-                                if (trueExt.equalsIgnoreCase("webm") || trueExt.equalsIgnoreCase("mp4") || trueExt.equalsIgnoreCase("gif")) {
-                                    img.imageType = FileLoader.IMAGE_TYPE_ANIMATION;
-                                } else if ("tgs".equals(ext)) {
-                                    img.imageType = FileLoader.IMAGE_TYPE_LOTTIE;
+                    CacheImage alreadyLoadingUrl = imageLoadingByUrl.get(url);
+                    CacheImage alreadyLoadingCache = imageLoadingByKeys.get(key);
+                    CacheImage alreadyLoadingImage = imageLoadingByTag.get(finalTag);
+                    if (alreadyLoadingImage != null) {
+                        if (alreadyLoadingImage == alreadyLoadingCache) {
+                            alreadyLoadingImage.setImageReceiverGuid(imageReceiver, guid);
+                            added = true;
+                        } else if (alreadyLoadingImage == alreadyLoadingUrl) {
+                            if (alreadyLoadingCache == null) {
+                                alreadyLoadingImage.replaceImageReceiver(imageReceiver, key, filter, type, guid);
+                            }
+                            added = true;
+                        } else {
+                            alreadyLoadingImage.removeImageReceiver(imageReceiver);
+                        }
+                    }
+
+                    if (!added && alreadyLoadingCache != null) {
+                        alreadyLoadingCache.addImageReceiver(imageReceiver, key, filter, type, guid);
+                        added = true;
+                    }
+                    if (!added && alreadyLoadingUrl != null) {
+                        alreadyLoadingUrl.addImageReceiver(imageReceiver, key, filter, type, guid);
+                        added = true;
+                    }
+                }
+
+                if (!added) {
+                    boolean onlyCache = false;
+                    boolean isQuality = false;
+                    File cacheFile = null;
+                    boolean cacheFileExists = false;
+
+                    if (imageLocation.path != null) {
+                        String location = imageLocation.path;
+                        if (!location.startsWith("http") && !location.startsWith("athumb")) {
+                            onlyCache = true;
+                            if (location.startsWith("thumb://")) {
+                                int idx = location.indexOf(":", 8);
+                                if (idx >= 0) {
+                                    cacheFile = new File(location.substring(idx + 1));
+                                }
+                            } else if (location.startsWith("vthumb://")) {
+                                int idx = location.indexOf(":", 9);
+                                if (idx >= 0) {
+                                    cacheFile = new File(location.substring(idx + 1));
+                                }
+                            } else {
+                                cacheFile = new File(location);
+                            }
+                        }
+                    } else if (thumb == 0 && currentKeyQuality) {
+                        onlyCache = true;
+
+                        TLRPC.Document parentDocument;
+                        String localPath;
+                        File cachePath;
+                        boolean forceCache;
+                        String fileName;
+                        int mediaType;
+                        boolean bigThumb;
+                        if (parentObject instanceof MessageObject) {
+                            MessageObject parentMessageObject = (MessageObject) parentObject;
+                            parentDocument = parentMessageObject.getDocument();
+                            localPath = parentMessageObject.messageOwner.attachPath;
+                            cachePath = FileLoader.getInstance(currentAccount).getPathToMessage(parentMessageObject.messageOwner);
+                            mediaType = parentMessageObject.getMediaType();
+                            bigThumb = false;
+                        } else if (qualityDocument != null) {
+                            parentDocument = qualityDocument;
+                            cachePath = FileLoader.getInstance(currentAccount).getPathToAttach(parentDocument, true);
+                            if (MessageObject.isVideoDocument(parentDocument)) {
+                                mediaType = FileLoader.MEDIA_DIR_VIDEO;
+                            } else {
+                                mediaType = FileLoader.MEDIA_DIR_DOCUMENT;
+                            }
+                            localPath = null;
+                            bigThumb = true;
+                        } else {
+                            parentDocument = null;
+                            localPath = null;
+                            cachePath = null;
+                            mediaType = 0;
+                            bigThumb = false;
+                        }
+                        if (parentDocument != null) {
+                            if (finalIsNeedsQualityThumb) {
+                                cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), "q_" + parentDocument.dc_id + "_" + parentDocument.id + ".jpg");
+                                if (!cacheFile.exists()) {
+                                    cacheFile = null;
+                                } else {
+                                    cacheFileExists = true;
+                                }
+                            }
+
+                            File attachPath = null;
+                            if (!TextUtils.isEmpty(localPath)) {
+                                attachPath = new File(localPath);
+                                if (!attachPath.exists()) {
+                                    attachPath = null;
+                                }
+                            }
+                            if (attachPath == null) {
+                                attachPath = cachePath;
+                            }
+
+                            if (cacheFile == null) {
+                                String location = FileLoader.getAttachFileName(parentDocument);
+                                ThumbGenerateInfo info = waitingForQualityThumb.get(location);
+                                if (info == null) {
+                                    info = new ThumbGenerateInfo();
+                                    info.parentDocument = parentDocument;
+                                    info.filter = filter;
+                                    info.big = bigThumb;
+                                    waitingForQualityThumb.put(location, info);
+                                }
+                                if (!info.imageReceiverArray.contains(imageReceiver)) {
+                                    info.imageReceiverArray.add(imageReceiver);
+                                    info.imageReceiverGuidsArray.add(guid);
+                                }
+                                waitingForQualityThumbByTag.put(finalTag, location);
+                                if (attachPath.exists() && shouldGenerateQualityThumb) {
+                                    generateThumb(mediaType, attachPath, info);
+                                }
+                                return;
+                            }
+                        }
+                    }
+
+                    if (thumb != 2) {
+                        boolean isEncrypted = imageLocation.isEncrypted();
+                        CacheImage img = new CacheImage();
+                        img.priority = imageReceiver.getFileLoadingPriority() == FileLoader.PRIORITY_LOW ? 0 : 1;
+                        if (!currentKeyQuality) {
+                            if (imageLocation.imageType == FileLoader.IMAGE_TYPE_ANIMATION || MessageObject.isGifDocument(imageLocation.webFile) || MessageObject.isGifDocument(imageLocation.document) || MessageObject.isRoundVideoDocument(imageLocation.document) || MessageObject.isVideoSticker(imageLocation.document)) {
+                                img.imageType = FileLoader.IMAGE_TYPE_ANIMATION;
+                            } else if (imageLocation.path != null) {
+                                String location = imageLocation.path;
+                                if (!location.startsWith("vthumb") && !location.startsWith("thumb")) {
+                                    String trueExt = getHttpUrlExtension(location, "jpg");
+                                    if (trueExt.equalsIgnoreCase("webm") || trueExt.equalsIgnoreCase("mp4") || trueExt.equalsIgnoreCase("gif")) {
+                                        img.imageType = FileLoader.IMAGE_TYPE_ANIMATION;
+                                    } else if ("tgs".equals(ext)) {
+                                        img.imageType = FileLoader.IMAGE_TYPE_LOTTIE;
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    if (cacheFile == null) {
-                        long fileSize = 0;
-                        if (imageLocation.photoSize instanceof TLRPC.TL_photoStrippedSize || imageLocation.photoSize instanceof TLRPC.TL_photoPathSize) {
-                            onlyCache = true;
-                        } else if (imageLocation.secureDocument != null) {
-                            img.secureDocument = imageLocation.secureDocument;
-                            onlyCache = img.secureDocument.secureFile.dc_id == Integer.MIN_VALUE;
-                            cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), url);
-                        } else if (!(AUTOPLAY_FILTER.equals(filter) || AUTOPLAY_FILTER_NONLOOP.equals(filter) || isAnimatedAvatar(filter)) && (cacheType != 0 || size <= 0 || imageLocation.path != null || isEncrypted)) {
-                            cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), url);
-                            if (cacheFile.exists()) {
-                                cacheFileExists = true;
-                            } else if (cacheType == 2) {
-                                cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), url + ".enc");
-                            }
-                            if (imageLocation.document != null) {
-                                if (imageLocation.document instanceof DocumentObject.ThemeDocument) {
-                                    DocumentObject.ThemeDocument themeDocument = (DocumentObject.ThemeDocument) imageLocation.document;
+                        if (cacheFile == null) {
+                            long fileSize = 0;
+                            if (imageLocation.photoSize instanceof TLRPC.TL_photoStrippedSize || imageLocation.photoSize instanceof TLRPC.TL_photoPathSize) {
+                                onlyCache = true;
+                            } else if (imageLocation.secureDocument != null) {
+                                img.secureDocument = imageLocation.secureDocument;
+                                onlyCache = img.secureDocument.secureFile.dc_id == Integer.MIN_VALUE;
+                                cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), url);
+                            } else if (!(AUTOPLAY_FILTER.equals(filter) || AUTOPLAY_FILTER_NONLOOP.equals(filter) || isAnimatedAvatar(filter)) && (cacheType != 0 || size <= 0 || imageLocation.path != null || isEncrypted)) {
+                                cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), url);
+                                if (cacheFile.exists()) {
+                                    cacheFileExists = true;
+                                } else if (cacheType == 2) {
+                                    cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), url + ".enc");
+                                }
+                                if (imageLocation.document != null) {
+                                    if (imageLocation.document instanceof DocumentObject.ThemeDocument) {
+                                        DocumentObject.ThemeDocument themeDocument = (DocumentObject.ThemeDocument) imageLocation.document;
+                                        if (themeDocument.wallpaper == null) {
+                                            onlyCache = true;
+                                        }
+                                        img.imageType = FileLoader.IMAGE_TYPE_THEME_PREVIEW;
+                                    } else if ("application/x-tgsdice".equals(imageLocation.document.mime_type)) {
+                                        img.imageType = FileLoader.IMAGE_TYPE_LOTTIE;
+                                        onlyCache = true;
+                                    } else if ("application/x-tgsticker".equals(imageLocation.document.mime_type)) {
+                                        img.imageType = FileLoader.IMAGE_TYPE_LOTTIE;
+                                    } else if ("application/x-tgwallpattern".equals(imageLocation.document.mime_type)) {
+                                        img.imageType = FileLoader.IMAGE_TYPE_SVG;
+                                    } else {
+                                        String name = FileLoader.getDocumentFileName(imageLocation.document);
+                                        if (name.endsWith(".svg")) {
+                                            img.imageType = FileLoader.IMAGE_TYPE_SVG;
+                                        }
+                                    }
+                                }
+                            } else if (imageLocation.document != null) {
+                                TLRPC.Document document = imageLocation.document;
+                                if (document instanceof TLRPC.TL_documentEncrypted) {
+                                    cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), url);
+                                } else if (MessageObject.isVideoDocument(document)) {
+                                    cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_VIDEO), url);
+                                } else {
+                                    cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_DOCUMENT), url);
+                                }
+                                if ((isAnimatedAvatar(filter) || AUTOPLAY_FILTER.equals(filter) || AUTOPLAY_FILTER_NONLOOP.equals(filter)) && !cacheFile.exists()) {
+                                    cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), document.dc_id + "_" + document.id + ".temp");
+                                }
+                                if (document instanceof DocumentObject.ThemeDocument) {
+                                    DocumentObject.ThemeDocument themeDocument = (DocumentObject.ThemeDocument) document;
                                     if (themeDocument.wallpaper == null) {
                                         onlyCache = true;
                                     }
@@ -3283,9 +3315,9 @@ public class ImageLoader {
                                 } else if ("application/x-tgsdice".equals(imageLocation.document.mime_type)) {
                                     img.imageType = FileLoader.IMAGE_TYPE_LOTTIE;
                                     onlyCache = true;
-                                } else if ("application/x-tgsticker".equals(imageLocation.document.mime_type)) {
+                                } else if ("application/x-tgsticker".equals(document.mime_type)) {
                                     img.imageType = FileLoader.IMAGE_TYPE_LOTTIE;
-                                } else if ("application/x-tgwallpattern".equals(imageLocation.document.mime_type)) {
+                                } else if ("application/x-tgwallpattern".equals(document.mime_type)) {
                                     img.imageType = FileLoader.IMAGE_TYPE_SVG;
                                 } else {
                                     String name = FileLoader.getDocumentFileName(imageLocation.document);
@@ -3293,132 +3325,100 @@ public class ImageLoader {
                                         img.imageType = FileLoader.IMAGE_TYPE_SVG;
                                     }
                                 }
-                            }
-                        } else if (imageLocation.document != null) {
-                            TLRPC.Document document = imageLocation.document;
-                            if (document instanceof TLRPC.TL_documentEncrypted) {
-                                cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), url);
-                            } else if (MessageObject.isVideoDocument(document)) {
-                                cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_VIDEO), url);
-                            } else {
+                                fileSize = document.size;
+                            } else if (imageLocation.webFile != null) {
                                 cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_DOCUMENT), url);
+                            } else {
+                                if (cacheType == 1) {
+                                    cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), url);
+                                } else {
+                                    cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_IMAGE), url);
+                                }
+                                if (isAnimatedAvatar(filter) || (AUTOPLAY_FILTER.equals(filter) || AUTOPLAY_FILTER_NONLOOP.equals(filter)) && imageLocation.location != null && !cacheFile.exists()) {
+                                    cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), imageLocation.location.volume_id + "_" + imageLocation.location.local_id + ".temp");
+                                }
                             }
-                            if ((isAnimatedAvatar(filter) || AUTOPLAY_FILTER.equals(filter) || AUTOPLAY_FILTER_NONLOOP.equals(filter)) && !cacheFile.exists()) {
-                                cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), document.dc_id + "_" + document.id + ".temp");
-                            }
-                            if (document instanceof DocumentObject.ThemeDocument) {
-                                DocumentObject.ThemeDocument themeDocument = (DocumentObject.ThemeDocument) document;
-                                if (themeDocument.wallpaper == null) {
+                            if (hasAutoplayFilter(filter) || isAnimatedAvatar(filter)) {
+                                img.imageType = FileLoader.IMAGE_TYPE_ANIMATION;
+                                img.size = fileSize;
+                                img.isPFrame = isPFrame(filter);
+                                if (AUTOPLAY_FILTER.equals(filter) || AUTOPLAY_FILTER_NONLOOP.equals(filter) || isAnimatedAvatar(filter)) {
                                     onlyCache = true;
                                 }
-                                img.imageType = FileLoader.IMAGE_TYPE_THEME_PREVIEW;
-                            } else if ("application/x-tgsdice".equals(imageLocation.document.mime_type)) {
-                                img.imageType = FileLoader.IMAGE_TYPE_LOTTIE;
-                                onlyCache = true;
-                            } else if ("application/x-tgsticker".equals(document.mime_type)) {
-                                img.imageType = FileLoader.IMAGE_TYPE_LOTTIE;
-                            } else if ("application/x-tgwallpattern".equals(document.mime_type)) {
-                                img.imageType = FileLoader.IMAGE_TYPE_SVG;
-                            } else {
-                                String name = FileLoader.getDocumentFileName(imageLocation.document);
-                                if (name.endsWith(".svg")) {
-                                    img.imageType = FileLoader.IMAGE_TYPE_SVG;
-                                }
-                            }
-                            fileSize = document.size;
-                        } else if (imageLocation.webFile != null) {
-                            cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_DOCUMENT), url);
-                        } else {
-                            if (cacheType == 1) {
-                                cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), url);
-                            } else {
-                                cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_IMAGE), url);
-                            }
-                            if (isAnimatedAvatar(filter) || (AUTOPLAY_FILTER.equals(filter) || AUTOPLAY_FILTER_NONLOOP.equals(filter)) && imageLocation.location != null && !cacheFile.exists()) {
-                                cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), imageLocation.location.volume_id + "_" + imageLocation.location.local_id + ".temp");
                             }
                         }
-                        if (hasAutoplayFilter(filter) || isAnimatedAvatar(filter)) {
-                            img.imageType = FileLoader.IMAGE_TYPE_ANIMATION;
-                            img.size = fileSize;
-                            img.isPFrame = isPFrame(filter);
-                            if (AUTOPLAY_FILTER.equals(filter) || AUTOPLAY_FILTER_NONLOOP.equals(filter) || isAnimatedAvatar(filter)) {
-                                onlyCache = true;
-                            }
-                        }
-                    }
 
-                    img.type = type;
-                    img.key = key;
-                    img.cacheType = cacheType;
-                    img.filter = filter;
-                    img.imageLocation = imageLocation;
-                    img.ext = ext;
-                    img.currentAccount = currentAccount;
-                    img.parentObject = parentObject;
-                    if (imageLocation.imageType != 0) {
-                        img.imageType = imageLocation.imageType;
-                    }
-                    if (cacheType == 2) {
-                        img.encryptionKeyPath = new File(FileLoader.getInternalCacheDir(), url + ".enc.key");
-                    }
-                    img.addImageReceiver(imageReceiver, key, filter, type, guid);
-
-                    if (onlyCache || cacheFileExists || cacheFile.exists()) {
-                        img.finalFilePath = cacheFile;
+                        img.type = type;
+                        img.key = key;
+                        img.cacheType = cacheType;
+                        img.filter = filter;
                         img.imageLocation = imageLocation;
-                        img.cacheTask = new CacheOutTask(img);
-
-                        imageLoadingByKeys.put(key, img);
-                        imageLoadingKeys.add(cutFilter(key));
-                        if (thumb != 0) {
-                            cacheThumbOutQueue.postRunnable(img.cacheTask);
-                        } else {
-                            img.runningTask = cacheOutQueue.postRunnable(img.cacheTask, img.priority);
+                        img.ext = ext;
+                        img.currentAccount = currentAccount;
+                        img.parentObject = parentObject;
+                        if (imageLocation.imageType != 0) {
+                            img.imageType = imageLocation.imageType;
                         }
-                    } else {
-                        img.url = url;
-
-                        imageLoadingByUrl.put(url, img);
-                        if (img.isPFrame) {
-                            imageLoadingByUrlPframe.put(url, img);
+                        if (cacheType == 2) {
+                            img.encryptionKeyPath = new File(FileLoader.getInternalCacheDir(), url + ".enc.key");
                         }
-                        if (imageLocation.path != null) {
-                            String file = Utilities.MD5(imageLocation.path);
-                            File cacheDir = FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE);
-                            img.tempFilePath = new File(cacheDir, file + "_temp.jpg");
+                        img.addImageReceiver(imageReceiver, key, filter, type, guid);
+
+                        if (onlyCache || cacheFileExists || cacheFile.exists()) {
                             img.finalFilePath = cacheFile;
-                            if (imageLocation.path.startsWith("athumb")) {
-                                img.artworkTask = new ArtworkLoadTask(img);
-                                artworkTasks.add(img.artworkTask);
-                                runArtworkTasks(false);
+                            img.imageLocation = imageLocation;
+                            img.cacheTask = new CacheOutTask(img);
+
+                            imageLoadingByKeys.put(key, img);
+                            imageLoadingKeys.add(cutFilter(key));
+                            if (thumb != 0) {
+                                cacheThumbOutQueue.postRunnable(img.cacheTask);
                             } else {
-                                img.httpTask = new HttpImageTask(img, size);
-                                httpTasks.add(img.httpTask);
-                                runHttpTasks(false);
+                                img.runningTask = cacheOutQueue.postRunnable(img.cacheTask, img.priority);
                             }
                         } else {
-                            int loadingPriority = thumb != 0 ? FileLoader.PRIORITY_HIGH : imageReceiver.getFileLoadingPriority();
-                            if (imageLocation.location != null) {
-                                int localCacheType = cacheType;
-                                if (localCacheType == 0 && (size <= 0 || imageLocation.key != null)) {
-                                    localCacheType = 1;
-                                }
-                                FileLoader.getInstance(currentAccount).loadFile(imageLocation, parentObject, ext, loadingPriority, localCacheType);
-                            } else if (imageLocation.document != null) {
-                                FileLoader.getInstance(currentAccount).loadFile(imageLocation.document, parentObject, loadingPriority, cacheType);
-                            } else if (imageLocation.secureDocument != null) {
-                                FileLoader.getInstance(currentAccount).loadFile(imageLocation.secureDocument, loadingPriority);
-                            } else if (imageLocation.webFile != null) {
-                                FileLoader.getInstance(currentAccount).loadFile(imageLocation.webFile, loadingPriority, cacheType);
+                            img.url = url;
+
+                            imageLoadingByUrl.put(url, img);
+                            if (img.isPFrame) {
+                                imageLoadingByUrlPframe.put(url, img);
                             }
-                            if (imageReceiver.isForceLoding()) {
-                                forceLoadingImages.put(img.key, 0);
+                            if (imageLocation.path != null) {
+                                String file = Utilities.MD5(imageLocation.path);
+                                File cacheDir = FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE);
+                                img.tempFilePath = new File(cacheDir, file + "_temp.jpg");
+                                img.finalFilePath = cacheFile;
+                                if (imageLocation.path.startsWith("athumb")) {
+                                    img.artworkTask = new ArtworkLoadTask(img);
+                                    artworkTasks.add(img.artworkTask);
+                                    runArtworkTasks(false);
+                                } else {
+                                    img.httpTask = new HttpImageTask(img, size);
+                                    httpTasks.add(img.httpTask);
+                                    runHttpTasks(false);
+                                }
+                            } else {
+                                int loadingPriority = thumb != 0 ? FileLoader.PRIORITY_HIGH : imageReceiver.getFileLoadingPriority();
+                                if (imageLocation.location != null) {
+                                    int localCacheType = cacheType;
+                                    if (localCacheType == 0 && (size <= 0 || imageLocation.key != null)) {
+                                        localCacheType = 1;
+                                    }
+                                    FileLoader.getInstance(currentAccount).loadFile(imageLocation, parentObject, ext, loadingPriority, localCacheType);
+                                } else if (imageLocation.document != null) {
+                                    FileLoader.getInstance(currentAccount).loadFile(imageLocation.document, parentObject, loadingPriority, cacheType);
+                                } else if (imageLocation.secureDocument != null) {
+                                    FileLoader.getInstance(currentAccount).loadFile(imageLocation.secureDocument, loadingPriority);
+                                } else if (imageLocation.webFile != null) {
+                                    FileLoader.getInstance(currentAccount).loadFile(imageLocation.webFile, loadingPriority, cacheType);
+                                }
+                                if (imageReceiver.isForceLoding()) {
+                                    forceLoadingImages.put(img.key, 0);
+                                }
                             }
                         }
                     }
                 }
-            }
         };
         imageLoadQueue.postRunnable(loadOperationRunnable, imageReceiver.getFileLoadingPriority() == FileLoader.PRIORITY_LOW ? 0 : 1);
         imageReceiver.addLoadingImageRunnable(loadOperationRunnable);

@@ -75,7 +75,7 @@ public final class AppIcons {
         boolean blocked = MessagesController.getInstance(account).premiumFeaturesBlocked();
         ArrayList<LauncherIcon> icons = new ArrayList<>();
         for (LauncherIcon icon : LauncherIcon.values()) {
-            if (!icon.premium || !blocked || LauncherIconController.isEnabled(icon)) {
+            if (icon != LauncherIcon.EXTERALESS && (!icon.premium || !blocked || LauncherIconController.isEnabled(icon))) {
                 icons.add(icon);
             }
         }
@@ -96,7 +96,7 @@ public final class AppIcons {
                 return icon;
             }
         }
-        return LauncherIcon.EXTERALESS;
+        return LauncherIcon.YARIKGRAM;
     }
 
     public static void apply(LauncherIcon icon) {

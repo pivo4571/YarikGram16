@@ -3,5 +3,7 @@
     <string name="OEGeneralAccountSlots">Account slots</string>
     <string name="OEGeneralAccountSlotsInfo">The maximum number of saved accounts. Lowering the limit keeps your existing sessions.</string>
     <string name="OEGeneralSyncedAccounts">Accounts syncing in background</string>
-    <string name="OEGeneralSyncedAccountsInfo">The selected account has priority, followed by the most recently added accounts. Other accounts sync when selected.</string>
+    <string name="OEGeneralSyncedAccountsInfo">The selected account has priority, followed by the most recently added accounts. Sleeping accounts receive push notifications after you switch to them.</string>
+    <string name="OEGeneralSyncedAccountsWarning">Keeping more than 5 accounts active uses more memory and can cause the app to close on devices with limited RAM.</string>
+    <string name="YarikGramBuilds">YarikGram builds</string>
 </resources>

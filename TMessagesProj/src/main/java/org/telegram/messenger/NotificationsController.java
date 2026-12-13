@@ -136,7 +136,17 @@ public class NotificationsController extends BaseController implements Notificat
     private final LongSparseArray<StoryNotification> storyPushMessagesDict = new LongSparseArray<>();
     private long openedDialogId = 0;
     private long openedTopicId = 0;
+    private static final int DIALOG_NOTIFICATION_MASK = 0x00ff_ffff;
+    private static final int STORY_NOTIFICATION_SUFFIX = DIALOG_NOTIFICATION_MASK;
     private int lastButtonId = 5000;
+
+    private int getDialogNotificationPrefix() {
+        return (currentAccount + 1) << 24;
+    }
+
+    private int nextCallbackRequestCode() {
+        return getDialogNotificationPrefix() | (lastButtonId++ & DIALOG_NOTIFICATION_MASK);
+    }
     private int total_unread_count = 0;
     private int personalCount = 0;
     private boolean notifyCheck = false;
@@ -418,7 +428,7 @@ public class NotificationsController extends BaseController implements Notificat
                 PendingIntent contentIntent = PendingIntent.getActivity(ApplicationLoader.applicationContext,
                         currentAccount, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
                 NotificationCompat.Builder builder = new NotificationCompat.Builder(ApplicationLoader.applicationContext, channelId)
-                        .setSmallIcon(R.drawable.notification)
+                        .setSmallIcon(R.drawable.yarikgram_notification)
                         .setContentTitle(LocaleController.getString(R.string.AppName))
                         .setContentText(message)
                         .setStyle(new NotificationCompat.BigTextStyle().bigText(message))
@@ -4875,7 +4885,7 @@ public class NotificationsController extends BaseController implements Notificat
                 }
             }
             intent.putExtra("currentAccount", currentAccount);
-            PendingIntent contentIntent = PendingIntent.getActivity(ApplicationLoader.applicationContext, 0, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT);
+            PendingIntent contentIntent = PendingIntent.getActivity(ApplicationLoader.applicationContext, notificationId, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT);
 
             mBuilder.setContentTitle(name)
                     .setSmallIcon(getNotificationIconResId())
@@ -4906,7 +4916,7 @@ public class NotificationsController extends BaseController implements Notificat
                 if (lastMessageObject.isStoryReactionPush) {
                     dismissIntent.putExtra("storyReaction", true);
                 }
-                mBuilder.setDeleteIntent(PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 1, dismissIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                mBuilder.setDeleteIntent(PendingIntent.getBroadcast(ApplicationLoader.applicationContext, notificationId, dismissIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
             } catch (Throwable e) {
                 FileLog.e(e);
             }
@@ -5035,7 +5045,7 @@ public class NotificationsController extends BaseController implements Notificat
                                     callbackIntent.putExtra("data", buttonTypeCallback.data);
                                 }
                                 callbackIntent.putExtra("mid", lastMessageObject.getId());
-                                mBuilder.addAction(0, button.text, PendingIntent.getBroadcast(ApplicationLoader.applicationContext, lastButtonId++, callbackIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                                mBuilder.addAction(0, button.text, PendingIntent.getBroadcast(ApplicationLoader.applicationContext, nextCallbackRequestCode(), callbackIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
                                 hasCallback = true;
                             }
                         }
@@ -5047,9 +5057,9 @@ public class NotificationsController extends BaseController implements Notificat
                 Intent replyIntent = new Intent(ApplicationLoader.applicationContext, PopupReplyReceiver.class);
                 replyIntent.putExtra("currentAccount", currentAccount);
                 if (Build.VERSION.SDK_INT <= 19) {
-                    mBuilder.addAction(R.drawable.ic_ab_reply2, LocaleController.getString(R.string.Reply), PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 2, replyIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                    mBuilder.addAction(R.drawable.ic_ab_reply2, LocaleController.getString(R.string.Reply), PendingIntent.getBroadcast(ApplicationLoader.applicationContext, notificationId, replyIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
                 } else {
-                    mBuilder.addAction(R.drawable.ic_ab_reply, LocaleController.getString(R.string.Reply), PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 2, replyIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                    mBuilder.addAction(R.drawable.ic_ab_reply, LocaleController.getString(R.string.Reply), PendingIntent.getBroadcast(ApplicationLoader.applicationContext, notificationId, replyIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
                 }
             }
             showExtraNotifications(mBuilder, detailText, dialog_id, topicId, chatName, vibrationPattern, ledColor, sound, configImportance, isDefault, isInApp, notifyDisabled, chatType);
@@ -5160,9 +5170,13 @@ public class NotificationsController extends BaseController implements Notificat
             arrayList.add(messageObject);
         }
 
+        int notificationPrefix = getDialogNotificationPrefix();
+        HashSet<Integer> usedIds = new HashSet<>();
         LongSparseArray<Integer> oldIdsWear = new LongSparseArray<>();
         for (int i = 0; i < wearNotificationsIds.size(); i++) {
-            oldIdsWear.put(wearNotificationsIds.keyAt(i), wearNotificationsIds.valueAt(i));
+            int id = wearNotificationsIds.valueAt(i);
+            oldIdsWear.put(wearNotificationsIds.keyAt(i), id);
+            usedIds.add(id);
         }
         wearNotificationsIds.clear();
 
@@ -5247,12 +5261,21 @@ public class NotificationsController extends BaseController implements Notificat
                 lastMessageObject = messageObjects.get(0);
             }
 
-            Integer internalId = oldIdsWear.get(dialogKey.dialogId);
+            Integer previousId = oldIdsWear.get(dialogKey.dialogId);
+            int internalId;
             if (dialogKey.story) {
-                internalId = Integer.MAX_VALUE - 1;
-            } else if (internalId == null) {
-                internalId = (int) dialogKey.dialogId + (int) (dialogKey.dialogId >> 32);
+                internalId = notificationPrefix | STORY_NOTIFICATION_SUFFIX;
+            } else if (previousId != null && (previousId & ~DIALOG_NOTIFICATION_MASK) == notificationPrefix) {
+                internalId = previousId;
             } else {
+                int suffix = Long.hashCode(dialogKey.dialogId) & DIALOG_NOTIFICATION_MASK;
+                while (suffix == STORY_NOTIFICATION_SUFFIX || usedIds.contains(notificationPrefix | suffix)) {
+                    suffix = (suffix + 1) & DIALOG_NOTIFICATION_MASK;
+                }
+                internalId = notificationPrefix | suffix;
+            }
+            usedIds.add(internalId);
+            if (previousId != null && previousId == internalId) {
                 oldIdsWear.remove(dialogKey.dialogId);
             }
 
@@ -5844,7 +5867,7 @@ public class NotificationsController extends BaseController implements Notificat
                 intent.putExtra("topicId", topicId);
             }
             intent.putExtra("currentAccount", currentAccount);
-            PendingIntent contentIntent = PendingIntent.getActivity(ApplicationLoader.applicationContext, 0, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT);
+            PendingIntent contentIntent = PendingIntent.getActivity(ApplicationLoader.applicationContext, internalId, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT);
 
             NotificationCompat.WearableExtender wearableExtender = new NotificationCompat.WearableExtender();
             if (wearReplyAction != null) {
@@ -5991,7 +6014,7 @@ public class NotificationsController extends BaseController implements Notificat
                                     callbackIntent.putExtra("data", buttonTypeCallback.data);
                                 }
                                 callbackIntent.putExtra("mid", rowsMid);
-                                builder.addAction(0, button.text, PendingIntent.getBroadcast(ApplicationLoader.applicationContext, lastButtonId++, callbackIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                                builder.addAction(0, button.text, PendingIntent.getBroadcast(ApplicationLoader.applicationContext, nextCallbackRequestCode(), callbackIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
                             }
                         }
                     }
@@ -6645,10 +6668,10 @@ public class NotificationsController extends BaseController implements Notificat
             case 0:
                 return R.drawable.notification;
             case 1:
-                return R.drawable.exteraless_notification;
+                return R.drawable.yarikgram_notification;
         }
 
-        return R.drawable.exteraless_notification;
+        return R.drawable.yarikgram_notification;
     }
 
     public void loadTopicsNotificationsExceptions(long dialogId, Consumer<HashSet<Integer>> consumer) {

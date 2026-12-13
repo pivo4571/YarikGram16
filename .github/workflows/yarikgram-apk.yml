@@ -9,9 +9,12 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: yarikgram-apk-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   build:
@@ -20,7 +23,18 @@ jobs:
     env:
       NATIVE_TARGET: arm64-v8a
       COMMIT_ID: ${{ github.sha }}
+      CCACHE_DIR: ~/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 2G
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
+      - name: Free runner disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          df -h /
+
       - name: Check out pinned sources
         uses: actions/checkout@v7
         with:
@@ -40,6 +54,24 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-disabled: true
+
+      - name: Restore Gradle cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', '**/build.gradle', 'settings.gradle') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Restore ccache
+        uses: actions/cache@v5
+        with:
+          path: ~/.ccache
+          key: ccache-${{ runner.os }}-arm64-ndk27-${{ github.sha }}
+          restore-keys: ccache-${{ runner.os }}-arm64-ndk27-
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
@@ -49,13 +81,30 @@ jobs:
       - name: Install native build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends --yes nasm
+          sudo apt-get install --no-install-recommends --yes nasm ccache
+          printf 'CCACHE_DIR=%s/.ccache\n' "$HOME" >> "$GITHUB_ENV"
 
-      - name: Assemble arm64-v8a with debug signing
+      - name: Prepare stable signing key
+        env:
+          YARIKGRAM_KEYSTORE_BASE64: ${{ secrets.YARIKGRAM_KEYSTORE_BASE64 }}
+        run: |
+          umask 077
+          if [[ -n "$YARIKGRAM_KEYSTORE_BASE64" ]]; then
+            printf '%s' "$YARIKGRAM_KEYSTORE_BASE64" | base64 -d > TMessagesProj/release.keystore
+          else
+            cp .github/yarikgram-debug.keystore TMessagesProj/release.keystore
+          fi
+          keytool -exportcert -alias androiddebugkey -keystore TMessagesProj/release.keystore -storepass android \
+            | sha256sum | cut -d ' ' -f1 > expected-signer.txt
+
+      - name: Assemble arm64-v8a
+        env:
+          KEYSTORE_PASS: android
+          ALIAS_NAME: androiddebugkey
+          ALIAS_PASS: android
         run: |
           printf 'sdk.dir=%s\nCHAQUOPY_BUILD_PYTHON=%s\n' "$ANDROID_HOME" "$(command -v python3.11)" > local.properties
-          test ! -f TMessagesProj/release.keystore
-          ./gradlew :TMessagesProj:assembleRelease --no-daemon --max-workers=2 --stacktrace
+          ./gradlew :TMessagesProj:assembleRelease --no-daemon --max-workers=2 --stacktrace --console=plain 2>&1 | tee build.log
 
       - name: Verify the APK
         run: |
@@ -64,8 +113,11 @@ jobs:
           test "${#apks[@]}" -eq 1
           cp "${apks[0]}" YarikGram.apk
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs YarikGram.apk | tee apk-signature.txt
-          grep -F 'CN=Android Debug' apk-signature.txt
+          signer=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' apk-signature.txt)
+          test -n "$signer" && test "$signer" = "$(cat expected-signer.txt)"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging YarikGram.apk | tee apk-metadata.txt
+          grep -F "package: name='com.yarikgram.app'" apk-metadata.txt
+          grep -Fx "application-label:'YarikGram'" apk-metadata.txt
           grep -Fx "sdkVersion:'24'" apk-metadata.txt
           grep -Fx "targetSdkVersion:'36'" apk-metadata.txt
           grep -Fx "native-code: 'arm64-v8a'" apk-metadata.txt
@@ -76,3 +128,11 @@ jobs:
           name: YarikGram
           path: YarikGram.apk
           if-no-files-found: error
+
+      - name: Upload Gradle log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: YarikGram-build-log
+          path: build.log
+          if-no-files-found: ignore
